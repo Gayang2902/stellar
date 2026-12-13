@@ -333,6 +333,17 @@ test("collection requests chronological order and renders children", async ({
   page,
 }) => {
   await signedIn(page);
+  await page.route("**/jellyfin/Items?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("parentId") !== collection.Id) return route.fallback();
+    const children =
+      params.get("groupItemsIntoCollections") === "false"
+        ? [movie, series]
+        : [collection];
+    return route.fulfill({
+      json: { Items: children, TotalRecordCount: children.length },
+    });
+  });
   const request = page.waitForRequest(
     (request) =>
       request.url().includes("/Items?") &&
@@ -342,10 +353,12 @@ test("collection requests chronological order and renders children", async ({
   const query = new URL((await request).url()).searchParams;
   expect(query.get("sortBy")).toBe("PremiereDate,SortName");
   expect(query.get("recursive")).toBe("false");
+  expect(query.get("groupItemsIntoCollections")).toBe("false");
   await expect(
     page.getByRole("heading", { name: "이야기가 이어지는 순서" }),
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: movie.Name })).toBeVisible();
+  await expect(page.getByRole("heading", { name: series.Name })).toBeVisible();
 });
 
 test("expired session returns to login", async ({ page }) => {

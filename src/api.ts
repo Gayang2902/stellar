@@ -147,6 +147,7 @@ export async function items(
     {
       userId: session.userId,
       recursive: true,
+      groupItemsIntoCollections: false,
       includeItemTypes: "Movie,Series",
       fields,
       enableUserData: true,
