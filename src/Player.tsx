@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
-import { ArrowLeft, RotateCcw } from "lucide-react";
+import { ArrowLeft, RotateCcw, RotateCw } from "lucide-react";
 import {
   authHeaders,
   episodeLabel,
@@ -314,6 +314,14 @@ export default function Player({
     active?.source.MediaStreams.filter(
       (stream) => stream.Type === "Subtitle",
     ) || [];
+  function seek(seconds: number) {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(video.duration)) return;
+    video.currentTime = Math.max(
+      0,
+      Math.min(video.duration, video.currentTime + seconds),
+    );
+  }
   return (
     <main className="player-page">
       <header className="player-header">
@@ -347,6 +355,14 @@ export default function Player({
           playsInline
           disableRemotePlayback
           aria-label={`${item.Name} 재생기`}
+          onKeyDownCapture={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              event.stopPropagation();
+              seek(event.key === "ArrowLeft" ? -10 : 10);
+            }
+          }}
         />
         {buffering && !error && (
           <div className="player-loading" role="status">
@@ -371,13 +387,35 @@ export default function Player({
         )}
       </div>
       <div className="player-toolbar">
-        <span className="player-method">
-          {active
-            ? active.method === "DirectPlay"
-              ? "원본 재생"
-              : "호환 스트리밍"
-            : "연결 중"}
-        </span>
+        <div className="player-playback-controls">
+          <button
+            className="icon-button player-seek"
+            aria-label="10초 뒤로"
+            title="10초 뒤로 (←)"
+            onClick={() => seek(-10)}
+            disabled={!active || !!error}
+          >
+            <RotateCcw size={22} aria-hidden="true" />
+            <span aria-hidden="true">10</span>
+          </button>
+          <button
+            className="icon-button player-seek"
+            aria-label="10초 앞으로"
+            title="10초 앞으로 (→)"
+            onClick={() => seek(10)}
+            disabled={!active || !!error}
+          >
+            <RotateCw size={22} aria-hidden="true" />
+            <span aria-hidden="true">10</span>
+          </button>
+          <span className="player-method">
+            {active
+              ? active.method === "DirectPlay"
+                ? "원본 재생"
+                : "호환 스트리밍"
+              : "연결 중"}
+          </span>
+        </div>
         <div className="player-track-controls">
           {audio.length > 0 && (
             <label>

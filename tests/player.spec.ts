@@ -509,3 +509,77 @@ test("series start from beginning selects the first episode instead of a resumab
     .click();
   await expect(page).toHaveURL(/\/item\/series-play$/);
 });
+
+for (const mode of ["direct", "hls"] as const) {
+  test(`ten-second buttons seek accurately and clamp to the media boundaries in ${mode}`, async ({
+    page,
+  }) => {
+    await setup(page, mode);
+    await page.goto("/watch/playable");
+    const video = await playVideo(page);
+    await video.evaluate((element) => {
+      element.pause();
+      element.currentTime = 1.25;
+    });
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBeCloseTo(1.25, 1);
+    await page
+      .getByRole("button", { name: "10초 앞으로", exact: true })
+      .click();
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBeCloseTo(11.25, 1);
+    await page.getByRole("button", { name: "10초 뒤로", exact: true }).click();
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBeCloseTo(1.25, 1);
+    await video.evaluate((element) => {
+      element.currentTime = 0.5;
+    });
+    await page.getByRole("button", { name: "10초 뒤로", exact: true }).click();
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBe(0);
+    await video.evaluate((element) => {
+      element.currentTime = 11;
+    });
+    await page
+      .getByRole("button", { name: "10초 앞으로", exact: true })
+      .click();
+    expect(
+      await video.evaluate((element) =>
+        Math.abs(element.currentTime - element.duration),
+      ),
+    ).toBeLessThan(0.1);
+  });
+}
+
+test("video arrow keys seek ten seconds without affecting other focused controls", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await video.evaluate((element) => {
+    element.pause();
+    element.currentTime = 1;
+  });
+  await video.focus();
+  await video.press("ArrowRight");
+  await expect
+    .poll(() => video.evaluate((element) => element.currentTime))
+    .toBeCloseTo(11, 1);
+  await video.press("ArrowLeft");
+  await expect
+    .poll(() => video.evaluate((element) => element.currentTime))
+    .toBeCloseTo(1, 1);
+  await page
+    .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+    .focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await video.evaluate((element) => element.currentTime)).toBeCloseTo(
+    1,
+    1,
+  );
+});
