@@ -532,7 +532,16 @@ function HeroCarousel({ list }: { list: Item[] }) {
         <span className="eyebrow hero-kicker">
           <span /> FROM YOUR COLLECTION
         </span>
-        <h1>{hero.Name}</h1>
+        <h1 className={hero.ImageTags?.Logo ? "has-logo" : ""}>
+          {hero.ImageTags?.Logo ? (
+            <>
+              <span className="sr-only">{hero.Name}</span>
+              <Art item={hero} kind="Logo" priority />
+            </>
+          ) : (
+            hero.Name
+          )}
+        </h1>
         <Meta item={hero} />
         <p className="hero-overview">
           {hero.Overview || "당신의 라이브러리에서 만나는 또 하나의 이야기."}
@@ -639,7 +648,12 @@ function Home() {
         ),
         items(
           session,
-          { sortBy: "Random", imageTypes: "Backdrop", limit: 5 },
+          {
+            sortBy: "Random",
+            imageTypes: "Backdrop",
+            enableImageTypes: "Primary,Backdrop,Logo",
+            limit: 5,
+          },
           signal,
         ),
       ]);

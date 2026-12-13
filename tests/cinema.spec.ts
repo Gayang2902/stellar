@@ -659,3 +659,51 @@ test("a single featured item has no rotation controls", async ({ page }) => {
     "추천 작품 1",
   );
 });
+
+test("banner uses title artwork and falls back without carrying a previous logo to another slide", async ({
+  page,
+}) => {
+  const list = featuredMovies
+    .slice(0, 3)
+    .map((item, index) => ({
+      ...item,
+      ImageTags:
+        index < 2
+          ? { ...item.ImageTags, Logo: `logo-${index}` }
+          : item.ImageTags,
+    }));
+  await featuredResponse(page, list);
+  await page.route("**/jellyfin/Items/featured-2/Images/Logo?*", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  const logo = page.waitForRequest((request) =>
+    request.url().includes("/Items/featured-1/Images/Logo?"),
+  );
+  await page.goto("/");
+  const carousel = page.getByRole("region", { name: "추천 작품", exact: true });
+  const title = carousel.getByRole("heading", { level: 1 });
+  await expect(title).toHaveAccessibleName(list[0].Name);
+  await expect(title.locator("img")).toBeVisible();
+  expect((await logo).headers().authorization).toContain(session.token);
+  await carousel
+    .getByRole("button", { name: "다음 추천 작품", exact: true })
+    .click();
+  await expect(title).toHaveAccessibleName(list[1].Name);
+  await expect(title.locator(".logo-fallback")).toHaveText(list[1].Name);
+  await expect(title.locator("img")).toHaveCount(0);
+  await carousel
+    .getByRole("button", { name: "다음 추천 작품", exact: true })
+    .click();
+  await expect(title).toHaveText(list[2].Name);
+  await expect(title).not.toHaveClass("has-logo");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await carousel
+    .getByRole("button", { name: "다음 추천 작품", exact: true })
+    .click();
+  await expect(title.locator("img")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
