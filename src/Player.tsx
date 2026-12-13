@@ -649,7 +649,7 @@ export default function Player({
                 초기화
               </button>
               <button
-                className="button glass"
+                className="button glass player-subtitle-save"
                 disabled={
                   !subtitleSettingsLoaded ||
                   savingSubtitleOffset ||
@@ -659,7 +659,11 @@ export default function Player({
               >
                 {savingSubtitleOffset ? "저장 중…" : "모두에게 저장"}
               </button>
-              <span role="status" aria-label="공통 싱크 저장 상태">
+              <span
+                className="player-subtitle-status"
+                role="status"
+                aria-label="공통 싱크 저장 상태"
+              >
                 {!subtitleSettingsLoaded
                   ? subtitleSettingsError
                     ? "공통 설정 연결 실패"

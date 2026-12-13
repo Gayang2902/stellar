@@ -1820,6 +1820,17 @@ select {
   padding: 8px 12px;
   font-size: 11px;
 }
+.player-subtitle-save {
+  width: 100px;
+  flex: 0 0 100px;
+  white-space: nowrap;
+}
+.player-subtitle-status {
+  width: 190px;
+  flex: 0 0 190px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 .player-subtitle-sync-error {
   color: #debea2;
   display: flex;

@@ -707,6 +707,7 @@ for (const mode of ["direct", "hls"] as const) {
     await expect
       .poll(() => video.evaluate((el) => el.textTracks[0]?.cues?.length))
       .toBe(1);
+    await playVideo(page);
     await video.evaluate((el) => {
       el.pause();
       el.currentTime = 5;
@@ -874,3 +875,80 @@ test("shared settings load failures can be retried without interrupting the vide
   ).toBeEnabled();
   await expect(video).toHaveJSProperty("paused", false);
 });
+
+for (const fullscreen of [false, true]) {
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 390, height: 844 },
+    { width: 740, height: 360 },
+  ]) {
+    test(`subtitle save states keep controls stationary at ${viewport.width}x${viewport.height} fullscreen=${fullscreen}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await setup(page);
+      let finishSave: () => void = () => {};
+      const saving = new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      await page.route("**/api/subtitle-offsets/**", async (route) => {
+        if (route.request().method() === "PUT") await saving;
+        return route.fallback();
+      });
+      await page.goto("/watch/playable");
+      await playVideo(page);
+      await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+      if (fullscreen)
+        await page
+          .getByRole("button", { name: "전체화면", exact: true })
+          .click();
+      const earlier = page.getByRole("button", { name: "자막 0.5초 앞당기기" });
+      await expect(earlier).toBeEnabled();
+      await earlier.click();
+      const group = page.getByRole("group", { name: "자막 싱크" });
+      const status = group.getByRole("status", { name: "공통 싱크 저장 상태" });
+      await expect(status).toHaveText("조절 후 저장하면 모두에게 적용");
+      const measure = () =>
+        group.evaluate((element) =>
+          [
+            element,
+            ...element.querySelectorAll("button, output, [role=status]"),
+          ].map((node) => {
+            const control = node as HTMLElement;
+            return {
+              x: control.offsetLeft,
+              y: control.offsetTop,
+              width: control.offsetWidth,
+              height: control.offsetHeight,
+            };
+          }),
+        );
+      await page
+        .getByRole("button", { name: "모두에게 저장" })
+        .scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const before = await measure();
+      await page.getByRole("button", { name: "모두에게 저장" }).click();
+      await expect(
+        page.getByRole("button", { name: "저장 중…" }),
+      ).toBeVisible();
+      expect(await measure()).toEqual(before);
+      finishSave();
+      await expect(status).toHaveText("공통 저장됨");
+      expect(await measure()).toEqual(before);
+      await earlier.click();
+      await expect(status).toHaveText("조절 후 저장하면 모두에게 적용");
+      expect(await measure()).toEqual(before);
+      expect(
+        await status.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+      ).toBe(true);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    });
+  }
+}
