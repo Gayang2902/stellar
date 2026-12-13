@@ -35,6 +35,7 @@ import {
   LogOut,
   Pause,
   Play,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
@@ -436,14 +437,38 @@ function Meta({ item }: { item: Item }) {
     </div>
   );
 }
-function WatchLink({ item }: { item: Item }) {
+function WatchLink({
+  item,
+  resumable = false,
+}: {
+  item: Item;
+  resumable?: boolean;
+}) {
+  const location = useLocation();
+  const state = location.pathname.startsWith("/item/")
+    ? { returnTo: location.pathname + location.search }
+    : undefined;
+  const resume = resumable || !!item.UserData?.PlaybackPositionTicks;
   return (
-    <Link className="button primary" to={`/watch/${item.Id}`}>
-      <Play size={17} fill="currentColor" />
-      {item.UserData?.PlaybackPositionTicks ? "이어보기" : "재생"}
-    </Link>
+    <>
+      <Link className="button primary" to={`/watch/${item.Id}`} state={state}>
+        <Play size={17} fill="currentColor" />
+        {resume ? "이어보기" : "재생"}
+      </Link>
+      {resume && (
+        <Link
+          className="button glass"
+          to={`/watch/${item.Id}?start=0`}
+          state={state}
+        >
+          <RotateCcw size={17} />
+          처음부터 보기
+        </Link>
+      )}
+    </>
   );
 }
+
 function Card({ item, wide = false }: { item: Item; wide?: boolean }) {
   return (
     <Link
@@ -1199,31 +1224,7 @@ function DetailOverview({ item }: { item: Item }) {
   );
 }
 function EpisodeTile({ episode }: { episode: Item }) {
-  const session = useSession();
-  const [played, setPlayed] = useState(episode.UserData?.Played || false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  async function togglePlayed() {
-    setSaving(true);
-    setError("");
-    try {
-      await request(
-        `/UserPlayedItems/${episode.Id}`,
-        session,
-        { userId: session.userId },
-        { method: played ? "DELETE" : "POST" },
-      );
-      setPlayed(!played);
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "시청 상태를 변경하지 못했습니다.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
+  const location = useLocation();
   const minutes = episode.RunTimeTicks
     ? Math.round(episode.RunTimeTicks / 600000000)
     : undefined;
@@ -1232,6 +1233,7 @@ function EpisodeTile({ episode }: { episode: Item }) {
       <div className="episode-visual">
         <Link
           to={`/watch/${episode.Id}`}
+          state={{ returnTo: location.pathname + location.search }}
           aria-label={`${episode.Name} 재생`}
           className="episode-thumbnail"
         >
@@ -1242,15 +1244,6 @@ function EpisodeTile({ episode }: { episode: Item }) {
         </Link>
         <span className="episode-badge">E{episode.IndexNumber ?? "?"}</span>
         {minutes && <span className="episode-duration">{minutes}분</span>}
-        <button
-          className={`episode-watched ${played ? "is-played" : ""}`}
-          disabled={saving}
-          onClick={togglePlayed}
-          aria-label={`${episode.Name} ${played ? "시청 완료 취소" : "시청 완료로 표시"}`}
-          aria-pressed={played}
-        >
-          <Check size={15} />
-        </button>
         {episode.UserData?.PlayedPercentage != null && (
           <span className="progress">
             <span
@@ -1267,11 +1260,6 @@ function EpisodeTile({ episode }: { episode: Item }) {
       <p className="episode-synopsis">
         {episode.Overview || episodeLabel(episode)}
       </p>
-      {error && (
-        <p role="alert" className="form-message">
-          {error}
-        </p>
-      )}
     </article>
   );
 }
@@ -1503,7 +1491,17 @@ function Detail() {
               </div>
             ) : null}
             <div className="hero-buttons">
-              {item.Type !== "BoxSet" && <WatchLink item={item} />}
+              {item.Type !== "BoxSet" && (
+                <WatchLink
+                  item={item}
+                  resumable={
+                    item.Type === "Series" &&
+                    children.data?.some(
+                      (episode) => !!episode.UserData?.PlaybackPositionTicks,
+                    )
+                  }
+                />
+              )}
               <button
                 className="button glass"
                 onClick={toggleFavorite}
@@ -1574,6 +1572,9 @@ function PlaybackPage() {
   const { id } = useParams();
   const session = useSession();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const startFromBeginning = params.get("start") === "0";
   const resource = useResource(
     async (signal) => {
       const item = await request<Item>(
@@ -1583,20 +1584,22 @@ function PlaybackPage() {
         { signal },
       );
       if (item.Type !== "Series") return item;
-      const resume = await request<{ Items: Item[] }>(
-        "/UserItems/Resume",
-        session,
-        { userId: session.userId, parentId: item.Id, limit: 1, fields },
-        { signal },
-      );
-      if (resume.Items.length) return resume.Items[0];
-      const next = await request<{ Items: Item[] }>(
-        "/Shows/NextUp",
-        session,
-        { userId: session.userId, seriesId: item.Id, limit: 1, fields },
-        { signal },
-      );
-      if (next.Items.length) return next.Items[0];
+      if (!startFromBeginning) {
+        const resume = await request<{ Items: Item[] }>(
+          "/UserItems/Resume",
+          session,
+          { userId: session.userId, parentId: item.Id, limit: 1, fields },
+          { signal },
+        );
+        if (resume.Items.length) return resume.Items[0];
+        const next = await request<{ Items: Item[] }>(
+          "/Shows/NextUp",
+          session,
+          { userId: session.userId, seriesId: item.Id, limit: 1, fields },
+          { signal },
+        );
+        if (next.Items.length) return next.Items[0];
+      }
       const episodes = await request<{ Items: Item[] }>(
         `/Shows/${item.Id}/Episodes`,
         session,
@@ -1614,15 +1617,22 @@ function PlaybackPage() {
       if (!first) throw new Error("재생할 에피소드가 없습니다.");
       return first;
     },
-    [session, id],
+    [session, id, startFromBeginning],
   );
+  const returnTo =
+    location.state?.returnTo ||
+    `/item/${resource.data?.Type === "Episode" && resource.data.SeriesId ? resource.data.SeriesId : id}`;
+  function close() {
+    if (location.state?.returnTo && window.history.state?.idx > 0) navigate(-1);
+    else navigate(returnTo, { replace: true });
+  }
   if (resource.error)
     return (
       <main className="page">
-        <Link to={`/item/${id}`} className="back-link">
+        <button onClick={close} className="back-link">
           <ArrowLeft size={16} />
           작품으로 돌아가기
-        </Link>
+        </button>
         <ErrorNotice retry={resource.retry}>{resource.error}</ErrorNotice>
       </main>
     );
@@ -1630,10 +1640,11 @@ function PlaybackPage() {
   return (
     <Suspense fallback={<Loading />}>
       <Player
-        key={resource.data.Id}
+        key={`${resource.data.Id}:${startFromBeginning}`}
         item={resource.data}
         session={session}
-        onClose={() => navigate(`/item/${id}`)}
+        startFromBeginning={startFromBeginning}
+        onClose={close}
       />
     </Suspense>
   );

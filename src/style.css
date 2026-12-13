@@ -994,24 +994,6 @@ select {
   bottom: 8px;
   right: 8px;
 }
-.episode-watched {
-  position: absolute;
-  right: 7px;
-  top: 7px;
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 50%;
-  background: #0b1412b3;
-  color: #a6b3ab;
-  border: 1px solid #ffffff33;
-}
-.episode-watched:hover,
-.episode-watched.is-played {
-  color: #18211a;
-  background: var(--accent);
-}
 .episode-tile h3 {
   font-size: 12px;
   font-weight: 500;
@@ -1137,12 +1119,6 @@ select {
   .episode-duration {
     font-size: 9px;
     padding: 4px;
-  }
-  .episode-watched {
-    width: 25px;
-    height: 25px;
-    right: 5px;
-    top: 5px;
   }
   .detail-children {
     margin-bottom: 40px;
@@ -2050,10 +2026,6 @@ select {
   }
   .episode-filters > .muted {
     justify-self: end;
-  }
-  .episode-watched {
-    width: 44px;
-    height: 44px;
   }
   .login-page > header {
     padding-top: calc(16px + var(--safe-top));

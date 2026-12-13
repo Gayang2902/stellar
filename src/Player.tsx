@@ -20,14 +20,18 @@ export default function Player({
   item,
   session,
   onClose,
+  startFromBeginning = false,
 }: {
   item: Item;
   session: Session;
   onClose: () => void;
+  startFromBeginning?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const positionRef = useRef(
-    (item.UserData?.PlaybackPositionTicks || 0) / ticksPerSecond,
+    startFromBeginning
+      ? 0
+      : (item.UserData?.PlaybackPositionTicks || 0) / ticksPerSecond,
   );
   const reportQueueRef = useRef(Promise.resolve());
   const [active, setActive] = useState<Playback>();

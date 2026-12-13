@@ -120,8 +120,6 @@ async function mockApi(page: Page) {
       return route.fulfill({
         json: { Items: [{ ...movie, Id: "similar-1", Name: "비슷한 영화" }] },
       });
-    if (path.startsWith("/UserPlayedItems/"))
-      return route.fulfill({ status: 204 });
     if (path === "/UserItems/Resume" || path === "/Shows/NextUp")
       return route.fulfill({ json: { Items: [episode] } });
     if (path === "/UserFavoriteItems/movie-1")
@@ -461,6 +459,7 @@ test("series follows the reference layout and filters episodes by season, title 
   await page.goto("/item/series-1");
   const episodes = page.getByRole("region", { name: "에피소드", exact: true });
   await expect(episodes.locator(".episode-tile")).toHaveCount(4);
+  await expect(episodes.getByRole("button", { name: /시청 완료/ })).toHaveCount(0);
   await page.screenshot({
     path: "/tmp/millet-detail-desktop.png",
     fullPage: true,
@@ -508,45 +507,6 @@ test("series follows the reference layout and filters episodes by season, title 
   await expect(
     page.getByRole("heading", { name: "비슷한 작품", exact: true }),
   ).toBeVisible();
-});
-
-test("episode watched state writes to Jellyfin and can be undone", async ({
-  page,
-}) => {
-  await signedIn(page);
-  await page.goto("/item/series-1");
-  const markRequest = page.waitForRequest(
-    (request) =>
-      request.url().includes("/UserPlayedItems/episode-1") &&
-      request.method() === "POST",
-  );
-  await page
-    .getByRole("button", {
-      name: "첫 번째 이야기 시청 완료로 표시",
-      exact: true,
-    })
-    .click();
-  expect(new URL((await markRequest).url()).searchParams.get("userId")).toBe(
-    session.userId,
-  );
-  const undo = page.getByRole("button", {
-    name: "첫 번째 이야기 시청 완료 취소",
-    exact: true,
-  });
-  await expect(undo).toHaveAttribute("aria-pressed", "true");
-  const undoRequest = page.waitForRequest(
-    (request) =>
-      request.url().includes("/UserPlayedItems/episode-1") &&
-      request.method() === "DELETE",
-  );
-  await undo.click();
-  await undoRequest;
-  await expect(
-    page.getByRole("button", {
-      name: "첫 번째 이야기 시청 완료로 표시",
-      exact: true,
-    }),
-  ).toHaveAttribute("aria-pressed", "false");
 });
 
 test("long synopsis expands and a missing logo falls back to the title", async ({

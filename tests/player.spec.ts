@@ -343,3 +343,169 @@ test("mobile landscape keeps video and track controls within the screen", async 
   ).toBe(true);
   await page.screenshot({ path: test.info().outputPath("mobile-player.png") });
 });
+
+async function episodeNavigation(page: Page) {
+  await setup(page);
+  const episode = {
+    ...movie,
+    Type: "Episode",
+    SeriesId: "series-play",
+    SeriesName: "시리즈",
+    ParentIndexNumber: 1,
+    IndexNumber: 3,
+  };
+  await page.route("**/jellyfin/Items/playable?*", (route) =>
+    route.fulfill({ json: episode }),
+  );
+  await page.route("**/jellyfin/Shows/series-play/Episodes?*", (route) =>
+    route.fulfill({ json: { Items: [episode] } }),
+  );
+}
+
+test("episode list playback returns to the list without creating a playback-back loop", async ({
+  page,
+}) => {
+  await episodeNavigation(page);
+  await page.goto("/item/series-play");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page
+      .getByRole("link", { name: `${movie.Name} 재생`, exact: true })
+      .click();
+    await playVideo(page);
+    await page
+      .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/item\/series-play$/);
+    await expect(
+      page.getByRole("region", { name: "에피소드", exact: true }),
+    ).toBeVisible();
+  }
+  await page.getByRole("button", { name: "돌아가기", exact: true }).click();
+  await expect(page).toHaveURL("/");
+});
+
+test("episode detail playback returns to detail, then back to the episode list", async ({
+  page,
+}) => {
+  await episodeNavigation(page);
+  await page.goto("/item/series-play");
+  await page.locator('.episode-tile a[href="/item/playable"]').click();
+  await expect(page).toHaveURL(/\/item\/playable$/);
+  await page.getByRole("link", { name: "이어보기", exact: true }).click();
+  await playVideo(page);
+  await page
+    .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/item\/playable$/);
+  await page.getByRole("button", { name: "돌아가기", exact: true }).click();
+  await expect(page).toHaveURL(/\/item\/series-play$/);
+});
+
+test("a direct episode player link falls back to its series on exit", async ({
+  page,
+}) => {
+  await episodeNavigation(page);
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await page
+    .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/item\/series-play$/);
+});
+
+for (const mode of ["direct", "hls"] as const) {
+  test(`start from beginning ignores the saved position in ${mode} playback`, async ({
+    page,
+  }) => {
+    await setup(page, mode);
+    await page.route("**/jellyfin/Items/playable?*", (route) =>
+      route.fulfill({
+        json: { ...movie, UserData: { PlaybackPositionTicks: 90_000_000 } },
+      }),
+    );
+    await page.goto("/item/playable");
+    await expect(
+      page.getByRole("link", { name: "이어보기", exact: true }),
+    ).toHaveAttribute("href", "/watch/playable");
+    const restart = page.getByRole("link", {
+      name: "처음부터 보기",
+      exact: true,
+    });
+    await expect(restart).toHaveAttribute("href", "/watch/playable?start=0");
+    const started = page.waitForRequest("**/Sessions/Playing");
+    await restart.click();
+    const video = await playVideo(page);
+    expect((await started).postDataJSON().PositionTicks).toBeLessThan(
+      20_000_000,
+    );
+    expect(await video.evaluate((element) => element.currentTime)).toBeLessThan(
+      3,
+    );
+    await video.evaluate((element) => {
+      element.currentTime = 4;
+      element.pause();
+    });
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBeGreaterThanOrEqual(4);
+    const audio = page.waitForRequest(
+      (request) =>
+        request.url().includes("/PlaybackInfo") &&
+        request.postDataJSON().AudioStreamIndex === 2,
+    );
+    await page.getByRole("combobox", { name: "오디오 트랙" }).selectOption("2");
+    await audio;
+    await playVideo(page);
+    expect(
+      await video.evaluate((element) => element.currentTime),
+    ).toBeGreaterThanOrEqual(4);
+    expect(await video.evaluate((element) => element.currentTime)).toBeLessThan(
+      8,
+    );
+    await page
+      .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/item\/playable$/);
+  });
+}
+
+test("series start from beginning selects the first episode instead of a resumable later episode", async ({
+  page,
+}) => {
+  await setup(page);
+  const first = {
+    ...movie,
+    Type: "Episode",
+    SeriesId: "series-play",
+    ParentIndexNumber: 1,
+    IndexNumber: 1,
+    UserData: { PlaybackPositionTicks: 0 },
+  };
+  const resumed = {
+    ...first,
+    Id: "later-episode",
+    IndexNumber: 3,
+    UserData: { PlaybackPositionTicks: 90_000_000 },
+  };
+  await page.route("**/jellyfin/Shows/series-play/Episodes?*", (route) =>
+    route.fulfill({ json: { Items: [resumed, first] } }),
+  );
+  await page.route("**/jellyfin/UserItems/Resume?*", (route) =>
+    route.fulfill({ json: { Items: [resumed] } }),
+  );
+  let resumeRequested = false;
+  page.on("request", (request) => {
+    if (request.url().includes("/UserItems/Resume")) resumeRequested = true;
+  });
+  await page.goto("/item/series-play");
+  await page.getByRole("link", { name: "처음부터 보기", exact: true }).click();
+  await playVideo(page);
+  await expect(
+    page.getByRole("heading", { name: movie.Name, exact: true }),
+  ).toBeVisible();
+  expect(resumeRequested).toBe(false);
+  await page
+    .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/item\/series-play$/);
+});
