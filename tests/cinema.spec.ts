@@ -768,6 +768,28 @@ test.describe("mobile touch browsing", () => {
     }
   });
 
+  test("mobile navigation stays at the bottom while scrolling and leaves the footer accessible", async ({ page }) => {
+    await signedIn(page);
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "주 메뉴" });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const before = await nav.boundingBox();
+      expect(before!.y).toBeGreaterThan(760);
+      expect(before!.y + before!.height).toBeLessThanOrEqual(844);
+      await page.locator(".site-footer").scrollIntoViewIfNeeded();
+      const after = await nav.boundingBox();
+      expect(after!.y).toBe(before!.y);
+      const repository = await page.locator(".site-footer .repository-link").boundingBox();
+      expect(repository!.y + repository!.height).toBeLessThan(after!.y);
+      await nav.getByRole("link", { name: "영화", exact: true }).tap();
+      await expect(page).toHaveURL(/\/movies$/);
+      await nav.getByRole("link", { name: "홈", exact: true }).tap();
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    expect((await nav.boundingBox())!.y).toBeLessThan(100);
+  });
+
   test("small-screen routes fit and touch swipes change the banner", async ({
     page,
     context,

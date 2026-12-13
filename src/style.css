@@ -1955,10 +1955,9 @@ select {
   }
   .site-header {
     position: fixed;
-    height: calc(138px + var(--safe-top));
+    height: calc(76px + var(--safe-top));
     padding-top: calc(12px + var(--safe-top));
     background: #0b1013ed;
-    backdrop-filter: blur(18px);
     border-bottom: 1px solid var(--line);
   }
   .brand {
@@ -1968,7 +1967,9 @@ select {
     width: 144px;
   }
   .site-header nav {
-    top: calc(72px + var(--safe-top));
+    position: fixed;
+    top: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     scrollbar-width: none;
   }
   .site-header nav a {
@@ -2009,7 +2010,7 @@ select {
   }
   .hero {
     min-height: 660px;
-    padding-top: calc(186px + var(--safe-top));
+    padding-top: calc(124px + var(--safe-top));
   }
   .hero-content {
     max-width: 100%;
@@ -2025,10 +2026,10 @@ select {
     height: 44px;
   }
   .page {
-    padding-top: calc(164px + var(--safe-top));
+    padding-top: calc(102px + var(--safe-top));
   }
   .detail-hero {
-    padding-top: calc(164px + var(--safe-top));
+    padding-top: calc(102px + var(--safe-top));
   }
   .back-link {
     min-height: 44px;
@@ -2063,7 +2064,9 @@ select {
   .login-intro h1 {
     font-size: 36px;
   }
-  .site-footer,
+  .site-footer {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
   .login-page > footer {
     padding-bottom: calc(25px + env(safe-area-inset-bottom, 0px));
   }
