@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
-import { ArrowLeft, RotateCcw, RotateCw } from "lucide-react";
+import {
+  ArrowLeft,
+  Maximize,
+  Minimize,
+  RotateCcw,
+  RotateCw,
+} from "lucide-react";
 import {
   authHeaders,
   episodeLabel,
@@ -27,7 +33,9 @@ export default function Player({
   onClose: () => void;
   startFromBeginning?: boolean;
 }) {
+  const playerRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const positionRef = useRef(
     startFromBeginning
       ? 0
@@ -43,6 +51,37 @@ export default function Player({
   const [trackError, setTrackError] = useState("");
   const [syncError, setSyncError] = useState("");
   const [buffering, setBuffering] = useState(true);
+
+  useEffect(() => {
+    const player = playerRef.current;
+    const changed = () => setFullscreen(document.fullscreenElement === player);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.fullscreenElement)
+        setFullscreen(false);
+    };
+    document.addEventListener("fullscreenchange", changed);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("fullscreenchange", changed);
+      document.removeEventListener("keydown", escape);
+      if (document.fullscreenElement === player)
+        void document.exitFullscreen().catch(() => {});
+    };
+  }, []);
+
+  async function toggleFullscreen() {
+    if (fullscreen) {
+      if (document.fullscreenElement === playerRef.current)
+        await document.exitFullscreen();
+      else setFullscreen(false);
+      return;
+    }
+    try {
+      await playerRef.current!.requestFullscreen();
+    } catch {
+      setFullscreen(true);
+    }
+  }
 
   useEffect(() => {
     const video = videoRef.current!;
@@ -323,7 +362,10 @@ export default function Player({
     );
   }
   return (
-    <main className="player-page">
+    <main
+      ref={playerRef}
+      className={`player-page${fullscreen ? " is-fullscreen" : ""}`}
+    >
       <header className="player-header">
         <button
           className="icon-button"
@@ -351,6 +393,7 @@ export default function Player({
         <video
           ref={videoRef}
           controls
+          controlsList="nofullscreen"
           autoPlay
           playsInline
           disableRemotePlayback
@@ -415,6 +458,14 @@ export default function Player({
                 : "호환 스트리밍"
               : "연결 중"}
           </span>
+          <button
+            className="icon-button player-fullscreen"
+            aria-label={fullscreen ? "전체화면 종료" : "전체화면"}
+            title={fullscreen ? "전체화면 종료" : "전체화면"}
+            onClick={() => void toggleFullscreen()}
+          >
+            {fullscreen ? <Minimize size={22} /> : <Maximize size={22} />}
+          </button>
         </div>
         <div className="player-track-controls">
           {audio.length > 0 && (
