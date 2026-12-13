@@ -483,7 +483,9 @@ function Card({ item, wide = false }: { item: Item; wide?: boolean }) {
       <p>
         {item.Type === "Episode"
           ? episodeLabel(item)
-          : (item.ProductionYear ?? "연도 미상")}
+          : item.Type === "Season"
+            ? item.Name
+            : (item.ProductionYear ?? "연도 미상")}
         {item.Type === "Episode" && <span> · {item.Name}</span>}
       </p>
     </Link>
@@ -863,7 +865,7 @@ const browseConfig = {
   favorites: {
     title: "다시 만나고 싶은 작품",
     eyebrow: "SAVED FOR A GOOD NIGHT",
-    type: "Movie,Series",
+    type: "Movie,Series,Season,Episode,BoxSet",
     description: "마음에 담아둔 이야기들이 기다리고 있어요.",
   },
 };

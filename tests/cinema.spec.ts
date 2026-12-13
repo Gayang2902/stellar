@@ -234,6 +234,93 @@ test("favorite is changed through Jellyfin and reports failure without claiming 
   );
 });
 
+test("saved seasons, episodes and collections survive favorites navigation and reload for the same user", async ({
+  page,
+}) => {
+  await signedIn(page);
+  const season = {
+    Id: "season-1",
+    Name: "시즌 1",
+    Type: "Season",
+    SeriesName: series.Name,
+    SeriesId: series.Id,
+  };
+  const library = [movie, series, season, episode, collection];
+  const saved = new Set([season.Id]);
+  await page.route("**/jellyfin/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace("/jellyfin", "");
+    if (path.startsWith("/UserFavoriteItems/")) {
+      expect(url.searchParams.get("userId")).toBe(session.userId);
+      const id = path.split("/").pop()!;
+      if (request.method() === "POST") saved.add(id);
+      if (request.method() === "DELETE") saved.delete(id);
+      return route.fulfill({ json: { IsFavorite: saved.has(id) } });
+    }
+    const item = library.find((item) => path === `/Items/${item.Id}`);
+    if (item && request.method() === "GET") {
+      expect(url.searchParams.get("userId")).toBe(session.userId);
+      return route.fulfill({
+        json: {
+          ...item,
+          UserData: {
+            ...("UserData" in item ? item.UserData : {}),
+            IsFavorite: saved.has(item.Id),
+          },
+        },
+      });
+    }
+    if (path === "/Items" && url.searchParams.get("isFavorite") === "true") {
+      expect(url.searchParams.get("userId")).toBe(session.userId);
+      const types = url.searchParams.get("includeItemTypes")!.split(",");
+      const list = library.filter(
+        (item) => saved.has(item.Id) && types.includes(item.Type),
+      );
+      return route.fulfill({
+        json: { Items: list, TotalRecordCount: list.length },
+      });
+    }
+    return route.fallback();
+  });
+  for (const item of [movie, series, episode, collection]) {
+    await page.goto(`/item/${item.Id}`);
+    await page
+      .getByRole("button", { name: "내 목록에 담기", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "찜한 작품", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+  await page
+    .getByRole("navigation", { name: "주 메뉴" })
+    .getByRole("link", { name: "내가 찜한 작품", exact: true })
+    .click();
+  for (const item of library) {
+    await expect(
+      page.locator(`.poster-grid a[href="/item/${item.Id}"]`),
+    ).toBeVisible();
+  }
+  await expect(
+    page.locator(`.poster-grid a[href="/item/${season.Id}"]`),
+  ).toContainText(season.Name);
+  await page.reload();
+  await expect(page.locator(".poster-grid .media-card")).toHaveCount(5);
+  await page.locator(`.poster-grid a[href="/item/${episode.Id}"]`).click();
+  await page.getByRole("button", { name: "찜한 작품", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "내 목록에 담기", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await page
+    .getByRole("navigation", { name: "주 메뉴" })
+    .getByRole("link", { name: "내가 찜한 작품", exact: true })
+    .click();
+  await expect(page.locator(".poster-grid .media-card")).toHaveCount(4);
+  await expect(
+    page.locator(`.poster-grid a[href="/item/${episode.Id}"]`),
+  ).toHaveCount(0);
+});
+
 test("series displays seasons and episode links", async ({ page }) => {
   await signedIn(page);
   await page.goto("/item/series-1");
