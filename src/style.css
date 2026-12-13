@@ -554,9 +554,17 @@ html {
   font-size: 11px;
   color: #7f8b86;
 }
-.site-footer .footer-credit {
-  font-size: 8px;
-  letter-spacing: 2px;
+.repository-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: #8e9c95;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.repository-link:hover {
+  color: var(--accent);
 }
 .page {
   padding: 150px var(--page) 40px;
@@ -1269,6 +1277,11 @@ select {
   margin-top: 16px;
 }
 .login-page > footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 25px var(--page);
   font-size: 8px;
   letter-spacing: 2.5px;
@@ -1480,9 +1493,6 @@ select {
   }
   .site-footer > span {
     font-size: 10px;
-  }
-  .site-footer .footer-credit {
-    display: none;
   }
   .page {
     padding-top: 158px;

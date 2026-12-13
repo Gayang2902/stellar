@@ -28,6 +28,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Github,
   Clapperboard,
   Film,
   Heart,
@@ -165,6 +166,20 @@ function Brand() {
         height="43"
       />
     </Link>
+  );
+}
+function RepositoryLink() {
+  return (
+    <a
+      className="repository-link"
+      href="https://github.com/Gayang2902/stellar"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="STELLAR 공식 GitHub 저장소: Gayang2902 / stellar"
+    >
+      <Github size={15} aria-hidden="true" />
+      Gayang2902 / stellar
+    </a>
   );
 }
 function ErrorNotice({
@@ -305,7 +320,10 @@ function Login({
           </p>
         </form>
       </main>
-      <footer>CURATED BY YOU. POWERED BY JELLYFIN.</footer>
+      <footer>
+        <span>CURATED BY YOU. POWERED BY JELLYFIN.</span>
+        <RepositoryLink />
+      </footer>
     </div>
   );
 }
@@ -1674,7 +1692,7 @@ export default function App() {
         <footer className="site-footer">
           <Brand />
           <span>좋은 이야기는, 언제나 가까이에.</span>
-          <span className="footer-credit">YOUR LIBRARY · YOUR CINEMA</span>
+          <RepositoryLink />
         </footer>
       )}
       <ScrollToTop />
