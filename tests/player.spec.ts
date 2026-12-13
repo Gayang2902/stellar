@@ -315,3 +315,31 @@ test("refuses a playback URL that would send credentials to another server", asy
   );
   expect(leaked).toBe(false);
 });
+
+test("mobile landscape keeps video and track controls within the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await page.setViewportSize({ width: 740, height: 360 });
+  await expect(
+    page.getByRole("button", { name: "작품으로 돌아가기" }),
+  ).toBeInViewport();
+  for (const name of ["오디오 트랙", "자막 트랙"]) {
+    const control = page.getByRole("combobox", { name });
+    await expect(control).toBeInViewport();
+    const box = await control.boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(360);
+  }
+  const box = await video.boundingBox();
+  expect(box!.height).toBeGreaterThan(100);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(360);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({ path: test.info().outputPath("mobile-player.png") });
+});

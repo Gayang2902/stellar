@@ -707,3 +707,138 @@ test("banner uses title artwork and falls back without carrying a previous logo 
     ),
   ).toBe(true);
 });
+
+test("navigation highlight follows selection and viewport changes", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "주 메뉴" });
+  const highlight = nav.locator(".nav-highlight");
+  const original = await highlight.elementHandle();
+  for (const name of ["영화", "시리즈", "컬렉션", "내가 찜한 작품", "홈"]) {
+    await nav.getByRole("link", { name, exact: true }).click();
+    await expect
+      .poll(async () => {
+        const active = await nav.locator('[aria-current="page"]').boundingBox();
+        const pill = await highlight.boundingBox();
+        return (
+          Math.abs(active!.x - pill!.x) + Math.abs(active!.width - pill!.width)
+        );
+      })
+      .toBeLessThan(1);
+    expect(
+      await highlight.evaluate(
+        (element, previous) => element === previous,
+        original,
+      ),
+    ).toBe(true);
+  }
+  await page.setViewportSize({ width: 320, height: 740 });
+  await nav.getByRole("link", { name: "내가 찜한 작품", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const active = await nav.locator('[aria-current="page"]').boundingBox();
+      const pill = await highlight.boundingBox();
+      return Math.abs(active!.x - pill!.x);
+    })
+    .toBeLessThan(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(
+    await highlight.evaluate(
+      (element) => getComputedStyle(element).transitionDuration,
+    ),
+  ).toBe("0s");
+});
+
+test.describe("mobile touch browsing", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 320, height: 740 },
+  });
+
+  test("login fits a narrow phone without zooming its inputs", async ({ page }) => {
+    await mockApi(page);
+    await page.goto("/");
+    await expect(page.getByLabel("사용자 이름")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const input of await page.locator("input").all()) {
+      expect(await input.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+    }
+  });
+
+  test("small-screen routes fit and touch swipes change the banner", async ({
+    page,
+    context,
+  }) => {
+    await featuredResponse(page);
+    await page.goto("/");
+    const title = page
+      .getByRole("region", { name: "추천 작품", exact: true })
+      .getByRole("heading", { level: 1 });
+    await expect(title).toHaveText("추천 작품 1");
+    const touch = await context.newCDPSession(page);
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: 285, y: 220 }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 200, y: 220 }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 70, y: 220 }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(title).toHaveText("추천 작품 2");
+    await page.screenshot({
+      path: test.info().outputPath("mobile-home.png"),
+      fullPage: true,
+    });
+    for (const path of [
+      "/movies",
+      "/series",
+      "/collections",
+      "/favorites",
+      "/search",
+      "/item/movie-1",
+      "/item/series-1",
+    ]) {
+      await page.goto(path);
+      await expect(page.locator(".loading")).toHaveCount(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      for (const target of await page
+        .locator(".site-header nav a, .header-tools > .icon-button")
+        .all()) {
+        const box = await target.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+      }
+      for (const input of await page.locator("input").all()) {
+        expect(
+          await input.evaluate((element) =>
+            parseFloat(getComputedStyle(element).fontSize),
+          ),
+        ).toBeGreaterThanOrEqual(16);
+      }
+    }
+    await page.screenshot({
+      path: test.info().outputPath("mobile-detail.png"),
+      fullPage: true,
+    });
+    await page
+      .getByRole("navigation", { name: "주 메뉴" })
+      .getByRole("link", { name: "영화", exact: true })
+      .tap();
+    await expect(page).toHaveURL(/\/movies$/);
+  });
+});

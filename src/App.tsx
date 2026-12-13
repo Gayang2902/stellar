@@ -4,6 +4,7 @@ import {
   Suspense,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -310,17 +311,65 @@ function Login({
 }
 function Header({ onLogout }: { onLogout: () => void }) {
   const session = useSession();
+  const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  const [highlight, setHighlight] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const nav = navRef.current!;
+    const measure = () => {
+      const active = nav.querySelector<HTMLElement>('a[aria-current="page"]');
+      if (!active) {
+        setHighlight(null);
+        return;
+      }
+      const bounds = active.getBoundingClientRect();
+      const parent = nav.getBoundingClientRect();
+      const next = {
+        left: bounds.left - parent.left + nav.scrollLeft - nav.clientLeft,
+        top: bounds.top - parent.top + nav.scrollTop - nav.clientTop,
+        width: bounds.width,
+        height: bounds.height,
+      };
+      setHighlight(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    nav.querySelectorAll("a").forEach((link) => observer.observe(link));
+    return () => observer.disconnect();
+  }, [pathname]);
   return (
     <header className="site-header">
       <Brand />
-      <nav aria-label="주 메뉴">
+      <nav ref={navRef} aria-label="주 메뉴">
+        {highlight && (
+          <span
+            className="nav-highlight"
+            aria-hidden="true"
+            style={{
+              width: highlight.width,
+              height: highlight.height,
+              transform: `translate3d(${highlight.left}px, ${highlight.top}px, 0)`,
+            }}
+          />
+        )}
         <NavLink to="/" end>
           홈
         </NavLink>
         <NavLink to="/movies">영화</NavLink>
         <NavLink to="/series">시리즈</NavLink>
         <NavLink to="/collections">컬렉션</NavLink>
-        <NavLink to="/favorites">내가 찜한 작품</NavLink>
+        <NavLink to="/favorites" aria-label="내가 찜한 작품">
+          <span className="nav-label-full">내가 찜한 작품</span>
+          <span className="nav-label-short" aria-hidden="true">
+            찜한 작품
+          </span>
+        </NavLink>
       </nav>
       <div className="header-tools">
         <Link className="icon-button" to="/search" aria-label="검색">
@@ -486,6 +535,7 @@ function Shelf({
 }
 function HeroCarousel({ list }: { list: Item[] }) {
   const [current, setCurrent] = useState(0);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [autoplay, setAutoplay] = useState(
     () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
@@ -511,8 +561,36 @@ function HeroCarousel({ list }: { list: Item[] }) {
       className="hero hero-carousel"
       aria-label="추천 작품"
       aria-roledescription="carousel"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") setHovered(true);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") setHovered(false);
+      }}
+      onPointerDown={(event) => {
+        if (
+          event.pointerType === "touch" &&
+          event.isPrimary &&
+          !(event.target as Element).closest("a,button,input,select")
+        )
+          swipeStart.current = { x: event.clientX, y: event.clientY };
+      }}
+      onPointerCancel={() => {
+        swipeStart.current = null;
+      }}
+      onPointerUp={(event) => {
+        const start = swipeStart.current;
+        swipeStart.current = null;
+        if (!start || event.pointerType !== "touch" || !event.isPrimary) return;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+          setAutoplay(false);
+          setCurrent(
+            (value) => (value + (dx < 0 ? 1 : -1) + list.length) % list.length,
+          );
+        }
+      }}
       onFocusCapture={(event) => {
         if ((event.target as HTMLElement).dataset.rotationControl !== "true")
           setAutoplay(false);
