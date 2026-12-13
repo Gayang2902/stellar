@@ -1,0 +1,424 @@
+import { useEffect, useRef, useState } from "react";
+import Hls from "hls.js";
+import { ArrowLeft, RotateCcw } from "lucide-react";
+import {
+  authHeaders,
+  episodeLabel,
+  request,
+  type Item,
+  type Session,
+} from "./api";
+import {
+  mediaUrl,
+  negotiatePlayback,
+  subtitleBlob,
+  ticksPerSecond,
+  type Playback,
+} from "./playback";
+
+export default function Player({
+  item,
+  session,
+  onClose,
+}: {
+  item: Item;
+  session: Session;
+  onClose: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const positionRef = useRef(
+    (item.UserData?.PlaybackPositionTicks || 0) / ticksPerSecond,
+  );
+  const reportQueueRef = useRef(Promise.resolve());
+  const [active, setActive] = useState<Playback>();
+  const [audioIndex, setAudioIndex] = useState<number>();
+  const [subtitleIndex, setSubtitleIndex] = useState<number>();
+  const [forceTranscode, setForceTranscode] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [error, setError] = useState("");
+  const [trackError, setTrackError] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [buffering, setBuffering] = useState(true);
+
+  useEffect(() => {
+    const video = videoRef.current!;
+    const controller = new AbortController();
+    let hls: Hls | undefined;
+    let track: HTMLTrackElement | undefined;
+    let trackUrl: string | undefined;
+    let playback: Playback | undefined;
+    let started = false;
+    let stopped = false;
+    let ready = false;
+    const resume = Math.max(0, positionRef.current);
+    setActive(undefined);
+    setError("");
+    setTrackError("");
+    setSyncError("");
+    setBuffering(true);
+
+    function payload() {
+      return {
+        ItemId: item.Id,
+        MediaSourceId: playback!.source.Id,
+        PlaySessionId: playback!.playSessionId,
+        PositionTicks: Math.round(positionRef.current * ticksPerSecond),
+        CanSeek: true,
+        IsPaused: video.paused,
+        IsMuted: video.muted,
+        VolumeLevel: Math.round(video.volume * 100),
+        AudioStreamIndex: playback!.audioIndex,
+        SubtitleStreamIndex: playback!.subtitleIndex,
+        PlayMethod: playback!.method,
+      };
+    }
+    function report(path: string, failed = false) {
+      if (!playback) return;
+      const body = JSON.stringify({
+        ...payload(),
+        ...(failed ? { Failed: true } : {}),
+      });
+      reportQueueRef.current = reportQueueRef.current
+        .then(() =>
+          request<void>(
+            path,
+            session,
+            {},
+            { method: "POST", body, keepalive: true },
+          ),
+        )
+        .then(() => {
+          if (!controller.signal.aborted) setSyncError("");
+        })
+        .catch(() => {
+          if (!controller.signal.aborted)
+            setSyncError(
+              "시청 위치를 저장하지 못했습니다. NAS 연결을 확인해 주세요.",
+            );
+        });
+    }
+    function finish(failed = false) {
+      if (stopped) return;
+      stopped = true;
+      if (started) report("/Sessions/Playing/Stopped", failed);
+    }
+    function progress() {
+      if (started && !stopped) report("/Sessions/Playing/Progress");
+    }
+    function updatePosition() {
+      if (ready && Number.isFinite(video.currentTime))
+        positionRef.current = video.currentTime;
+    }
+    function playing() {
+      setBuffering(false);
+      if (!playback) return;
+      if (stopped) {
+        positionRef.current = video.currentTime;
+        setVersion((value) => value + 1);
+        return;
+      }
+      if (!started) {
+        started = true;
+        report("/Sessions/Playing");
+      } else progress();
+    }
+    function metadata() {
+      if (
+        resume > 0 &&
+        Number.isFinite(video.duration) &&
+        video.duration > resume
+      )
+        video.currentTime = resume;
+      positionRef.current = video.currentTime;
+      ready = true;
+      // Autoplay may be blocked; native controls remain available to the user.
+      void video.play().catch(() => {
+        if (!controller.signal.aborted) setBuffering(false);
+      });
+    }
+    function waiting() {
+      if (!video.paused) setBuffering(true);
+    }
+    function canPlay() {
+      setBuffering(false);
+    }
+    function paused() {
+      setBuffering(false);
+      updatePosition();
+      progress();
+    }
+    function seeked() {
+      updatePosition();
+      progress();
+    }
+    function ended() {
+      updatePosition();
+      finish();
+      setBuffering(false);
+    }
+    function fail() {
+      if (controller.signal.aborted) return;
+      if (playback?.method === "DirectPlay" && !forceTranscode) {
+        setForceTranscode(true);
+        return;
+      }
+      finish(true);
+      hls?.stopLoad();
+      video.pause();
+      setBuffering(false);
+      setError(
+        "영상을 재생하지 못했습니다. NAS 연결과 젤리핀의 영상 변환 설정을 확인해 주세요.",
+      );
+    }
+    function pageHide() {
+      updatePosition();
+      finish();
+    }
+
+    video.addEventListener("loadedmetadata", metadata);
+    video.addEventListener("timeupdate", updatePosition);
+    video.addEventListener("playing", playing);
+    video.addEventListener("waiting", waiting);
+    video.addEventListener("canplay", canPlay);
+    video.addEventListener("pause", paused);
+    video.addEventListener("seeked", seeked);
+    video.addEventListener("volumechange", progress);
+    video.addEventListener("ended", ended);
+    video.addEventListener("error", fail);
+    window.addEventListener("pagehide", pageHide);
+    const timer = window.setInterval(progress, 10_000);
+
+    async function start() {
+      try {
+        const result = await negotiatePlayback(
+          item,
+          session,
+          { audioIndex, subtitleIndex, forceTranscode },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        playback = result;
+        setActive(result);
+        if (result.method === "DirectPlay") {
+          video.src = result.url;
+          video.load();
+        } else if (Hls.isSupported()) {
+          hls = new Hls({
+            startPosition: resume,
+            backBufferLength: 30,
+            preferManagedMediaSource: true,
+            xhrSetup(xhr, url) {
+              xhr.open("GET", mediaUrl(url), true);
+              xhr.setRequestHeader(
+                "Authorization",
+                authHeaders(session.token).Authorization,
+              );
+            },
+          });
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal) fail();
+          });
+          hls.attachMedia(video);
+          hls.loadSource(result.url);
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = mediaUrl(result.url, session);
+          video.load();
+        } else
+          throw new Error(
+            "이 브라우저는 스트리밍 재생을 지원하지 않습니다. 최신 Chrome, Edge 또는 Safari를 사용해 주세요.",
+          );
+        try {
+          const url = await subtitleBlob(
+            item,
+            result,
+            session,
+            controller.signal,
+          );
+          if (url) {
+            trackUrl = url;
+            if (controller.signal.aborted) {
+              URL.revokeObjectURL(url);
+              return;
+            }
+            track = document.createElement("track");
+            track.kind = "subtitles";
+            track.label = "선택한 자막";
+            track.src = url;
+            track.default = true;
+            track.addEventListener(
+              "error",
+              () => {
+                if (!controller.signal.aborted)
+                  setTrackError(
+                    "자막을 표시하지 못했습니다. 다른 자막을 선택해 주세요.",
+                  );
+              },
+              { once: true },
+            );
+            video.appendChild(track);
+            track.track.mode = "showing";
+          }
+        } catch (error) {
+          if (!controller.signal.aborted)
+            setTrackError(
+              error instanceof Error
+                ? error.message
+                : "자막을 불러오지 못했습니다.",
+            );
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : "재생 정보를 불러오지 못했습니다.",
+          );
+          setBuffering(false);
+        }
+      }
+    }
+    void start();
+    return () => {
+      updatePosition();
+      finish();
+      controller.abort();
+      clearInterval(timer);
+      video.removeEventListener("loadedmetadata", metadata);
+      video.removeEventListener("timeupdate", updatePosition);
+      video.removeEventListener("playing", playing);
+      video.removeEventListener("waiting", waiting);
+      video.removeEventListener("canplay", canPlay);
+      video.removeEventListener("pause", paused);
+      video.removeEventListener("seeked", seeked);
+      video.removeEventListener("volumechange", progress);
+      video.removeEventListener("ended", ended);
+      video.removeEventListener("error", fail);
+      window.removeEventListener("pagehide", pageHide);
+      hls?.destroy();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      track?.remove();
+      if (trackUrl) URL.revokeObjectURL(trackUrl);
+    };
+  }, [item, session, audioIndex, subtitleIndex, forceTranscode, version]);
+
+  const audio =
+    active?.source.MediaStreams.filter((stream) => stream.Type === "Audio") ||
+    [];
+  const subtitles =
+    active?.source.MediaStreams.filter(
+      (stream) => stream.Type === "Subtitle",
+    ) || [];
+  return (
+    <main className="player-page">
+      <header className="player-header">
+        <button
+          className="icon-button"
+          onClick={onClose}
+          aria-label="작품으로 돌아가기"
+        >
+          <ArrowLeft size={23} />
+        </button>
+        <div>
+          <p>
+            {item.SeriesName || "STELLAR"}
+            {item.Type === "Episode" && ` · ${episodeLabel(item)}`}
+          </p>
+          <h1>{item.Name}</h1>
+        </div>
+        <img
+          className="player-brand"
+          src="/brand/stellar-symbol.svg"
+          width="32"
+          height="32"
+          alt="STELLAR"
+        />
+      </header>
+      <div className="player-stage">
+        <video
+          ref={videoRef}
+          controls
+          autoPlay
+          playsInline
+          disableRemotePlayback
+          aria-label={`${item.Name} 재생기`}
+        />
+        {buffering && !error && (
+          <div className="player-loading" role="status">
+            <span />
+            {active ? "영상을 불러오는 중…" : "재생을 준비하는 중…"}
+          </div>
+        )}
+        {error && (
+          <div className="player-error" role="alert">
+            <p>{error}</p>
+            <button
+              className="button primary"
+              onClick={() => setVersion((value) => value + 1)}
+            >
+              <RotateCcw size={16} />
+              다시 시도
+            </button>
+            <button className="button glass" onClick={onClose}>
+              작품으로 돌아가기
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="player-toolbar">
+        <span className="player-method">
+          {active
+            ? active.method === "DirectPlay"
+              ? "원본 재생"
+              : "호환 스트리밍"
+            : "연결 중"}
+        </span>
+        <div className="player-track-controls">
+          {audio.length > 0 && (
+            <label>
+              오디오
+              <select
+                aria-label="오디오 트랙"
+                disabled={!active || !!error}
+                value={active?.audioIndex ?? audio[0]?.Index}
+                onChange={(event) => setAudioIndex(Number(event.target.value))}
+              >
+                {audio.map((stream) => (
+                  <option key={stream.Index} value={stream.Index}>
+                    {stream.DisplayTitle ||
+                      stream.Language ||
+                      `오디오 ${stream.Index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            자막
+            <select
+              aria-label="자막 트랙"
+              disabled={!active || !!error}
+              value={active?.subtitleIndex ?? -1}
+              onChange={(event) => setSubtitleIndex(Number(event.target.value))}
+            >
+              <option value={-1}>끄기</option>
+              {subtitles.map((stream) => (
+                <option key={stream.Index} value={stream.Index}>
+                  {stream.DisplayTitle ||
+                    stream.Language ||
+                    `자막 ${stream.Index}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </div>
+      {(trackError || syncError) && (
+        <p className="player-warning" role="alert">
+          {trackError || syncError}
+        </p>
+      )}
+    </main>
+  );
+}

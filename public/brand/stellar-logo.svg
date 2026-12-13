@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 290 64" fill="none">
+  <title>STELLAR</title>
+  <defs><mask id="planet-cut"><path fill="#fff" d="M0 0h64v64H0z"/><path d="M55.7 17.2C58 21 48 31 36.2 38.8S10.6 50.5 8.3 46.8" stroke="#000" stroke-width="6"/></mask></defs>
+  <ellipse cx="32" cy="32" rx="28" ry="8" transform="rotate(-32 32 32)" stroke="#F0F3EC" stroke-width="1.5" opacity=".32"/>
+  <circle cx="32" cy="32" r="13.5" stroke="#F0F3EC" stroke-width="2.2" mask="url(#planet-cut)"/>
+  <path d="M8.3 46.8C10.6 50.5 24.4 46.6 36.2 38.8S58 21 55.7 17.2" stroke="#F0F3EC" stroke-width="2.3" stroke-linecap="round"/>
+  <circle cx="55.7" cy="17.2" r="2.7" fill="#D9E9B1"/>
+  <g stroke="#F0F3EC" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter" transform="translate(84 22)">
+    <path d="M14 0H3Q0 0 0 3V7Q0 10 3 10H11Q14 10 14 13V17Q14 20 11 20H0"/>
+    <path d="M26 0H42M34 0V20"/>
+    <path d="M68 0H54V20H68M54 10H65"/>
+    <path d="M82 0V20H95"/>
+    <path d="M109 0V20H122"/>
+    <path d="M136 20L144 0L152 20M139 13H149"/>
+    <path d="M166 20V0H177Q181 0 181 4V7Q181 11 177 11H166M174 11L182 20"/>
+  </g>
+</svg>

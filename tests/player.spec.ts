@@ -1,0 +1,317 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+const session = {
+  token: "player-test-token",
+  userId: "viewer",
+  name: "Viewer",
+  serverId: "server",
+};
+const movie = {
+  Id: "playable",
+  Name: "재생 테스트 영상",
+  Type: "Movie",
+  RunTimeTicks: 120_000_000,
+  UserData: { PlaybackPositionTicks: 10_000_000 },
+};
+async function setup(
+  page: Page,
+  mode: "direct" | "hls" | "retry" | "fallback" | "external" = "direct",
+) {
+  await page.addInitScript(
+    (value) =>
+      sessionStorage.setItem("millet-cinema.session", JSON.stringify(value)),
+    session,
+  );
+  let attempts = 0;
+  let rejectPlayback = mode === "retry";
+  await page.route("**/jellyfin/**", async (route) => {
+    const url = new URL(route.request().url());
+    const pathname = url.pathname.replace("/jellyfin", "");
+    if (pathname === "/Items/playable") return route.fulfill({ json: movie });
+    if (pathname === "/Items/series-play")
+      return route.fulfill({
+        json: { Id: "series-play", Name: "시리즈", Type: "Series" },
+      });
+    if (pathname === "/UserItems/Resume")
+      return route.fulfill({
+        json: {
+          Items: [
+            {
+              ...movie,
+              Type: "Episode",
+              SeriesName: "시리즈",
+              ParentIndexNumber: 1,
+              IndexNumber: 3,
+            },
+          ],
+        },
+      });
+    if (pathname === "/Items/playable/PlaybackInfo") {
+      attempts++;
+      if (rejectPlayback)
+        return route.fulfill({
+          json: { ErrorCode: "NoCompatibleStream", MediaSources: [] },
+        });
+      const input = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          PlaySessionId: `play-session-${attempts}`,
+          MediaSources: [
+            {
+              Id: "source",
+              Container: "mp4",
+              SupportsDirectPlay:
+                mode !== "hls" && mode !== "external" && input.EnableDirectPlay,
+              SupportsTranscoding: true,
+              TranscodingUrl:
+                mode === "external"
+                  ? "https://untrusted.invalid/Videos/x/main.m3u8"
+                  : "/Videos/playable/hls/main.m3u8?api_key=must-be-stripped",
+              DefaultAudioStreamIndex: 1,
+              DefaultSubtitleStreamIndex: -1,
+              MediaStreams: [
+                { Index: 0, Type: "Video", Codec: "h264" },
+                {
+                  Index: 1,
+                  Type: "Audio",
+                  Codec: "aac",
+                  DisplayTitle: "한국어",
+                },
+                {
+                  Index: 2,
+                  Type: "Audio",
+                  Codec: "aac",
+                  DisplayTitle: "일본어",
+                },
+                {
+                  Index: 3,
+                  Type: "Subtitle",
+                  Codec: "subrip",
+                  DisplayTitle: "한국어 자막",
+                  DeliveryMethod: "External",
+                  IsTextSubtitleStream: true,
+                  DeliveryUrl: "/Videos/playable/source/Subtitles/3/Stream.vtt",
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    if (pathname.startsWith("/Sessions/Playing"))
+      return route.fulfill({ status: 204 });
+    if (pathname === "/Videos/playable/stream") {
+      if (mode === "fallback") return route.fulfill({ status: 415 });
+      const data = await readFile(path.resolve("tests/fixtures/video.mp4"));
+      const range = route
+        .request()
+        .headers()
+        .range?.match(/bytes=(\d+)-(\d*)/);
+      if (range) {
+        const start = Number(range[1]);
+        const end = range[2]
+          ? Math.min(Number(range[2]), data.length - 1)
+          : data.length - 1;
+        return route.fulfill({
+          status: 206,
+          contentType: "video/mp4",
+          headers: {
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes ${start}-${end}/${data.length}`,
+          },
+          body: data.subarray(start, end + 1),
+        });
+      }
+      return route.fulfill({
+        contentType: "video/mp4",
+        headers: { "Accept-Ranges": "bytes" },
+        body: data,
+      });
+    }
+    if (pathname === "/Videos/playable/source/Subtitles/3/Stream.vtt")
+      return route.fulfill({
+        contentType: "text/vtt",
+        body: "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\n테스트 자막\n",
+      });
+    if (pathname.startsWith("/Videos/playable/hls/")) {
+      const filename = pathname.split("/").pop()!;
+      if (!/^(main\.m3u8|segment\d+\.ts)$/.test(filename))
+        return route.fulfill({ status: 404 });
+      return route.fulfill({
+        contentType: filename.endsWith(".m3u8")
+          ? "application/vnd.apple.mpegurl"
+          : "video/mp2t",
+        body: await readFile(path.resolve("tests/fixtures/hls", filename)),
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  return {
+    allowPlayback: () => {
+      rejectPlayback = false;
+    },
+  };
+}
+async function playVideo(page: Page) {
+  const video = page.locator("video");
+  await expect
+    .poll(() => video.evaluate((element) => element.readyState), {
+      timeout: 15_000,
+    })
+    .toBeGreaterThanOrEqual(2);
+  await video.evaluate(async (element) => {
+    element.muted = true;
+    await element.play();
+  });
+  return video;
+}
+
+test("decodes actual MP4 in the app, resumes, reports progress and stops on exit", async ({
+  page,
+}) => {
+  await setup(page);
+  const start = page.waitForRequest("**/Sessions/Playing");
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await start;
+  await expect(page).toHaveURL(/\/watch\/playable$/);
+  await expect(page.getByText("원본 재생", { exact: true })).toBeVisible();
+  expect(await video.evaluate((element) => element.videoWidth)).toBe(320);
+  expect(
+    await video.evaluate((element) => element.currentTime),
+  ).toBeGreaterThanOrEqual(1);
+  const progress = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/Sessions/Playing/Progress") &&
+      request.postDataJSON().PositionTicks >= 40_000_000,
+  );
+  await video.evaluate((element) => {
+    element.currentTime = 4;
+    element.pause();
+  });
+  expect((await progress).postDataJSON().PlaySessionId).toContain(
+    "play-session-",
+  );
+  const stopped = page.waitForRequest("**/Sessions/Playing/Stopped");
+  await page
+    .getByRole("button", { name: "작품으로 돌아가기", exact: true })
+    .click();
+  expect((await stopped).postDataJSON().PositionTicks).toBeGreaterThanOrEqual(
+    40_000_000,
+  );
+  await expect(page).toHaveURL(/\/item\/playable$/);
+});
+
+test("HLS manifest and segments use headers and actual video decodes", async ({
+  page,
+}) => {
+  await setup(page, "hls");
+  const mediaRequests: { url: string; auth?: string }[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/hls/"))
+      mediaRequests.push({
+        url: request.url(),
+        auth: request.headers().authorization,
+      });
+  });
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  expect(await video.evaluate((element) => element.videoWidth)).toBe(320);
+  await expect(page.getByText("호환 스트리밍")).toBeVisible();
+  expect(mediaRequests.some((request) => request.url.includes(".ts"))).toBe(
+    true,
+  );
+  for (const request of mediaRequests) {
+    expect(request.auth).toContain(session.token);
+    expect(request.url).not.toContain("api_key");
+  }
+});
+
+test("failed native playback falls back to HLS once", async ({ page }) => {
+  await setup(page, "fallback");
+  const fallback = page.waitForRequest(
+    (request) =>
+      request.url().includes("/PlaybackInfo") &&
+      request.postDataJSON().EnableDirectPlay === false,
+  );
+  await page.goto("/watch/playable");
+  await fallback;
+  await playVideo(page);
+  await expect(page.getByText("호환 스트리밍")).toBeVisible();
+});
+
+test("audio and subtitle selection renegotiate, load WebVTT and support turning subtitles off", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  const audio = page.waitForRequest(
+    (request) =>
+      request.url().includes("/PlaybackInfo") &&
+      request.postDataJSON().AudioStreamIndex === 2,
+  );
+  await page.getByRole("combobox", { name: "오디오 트랙" }).selectOption("2");
+  await audio;
+  await expect(page.getByText("호환 스트리밍")).toBeVisible();
+  const subtitle = page.waitForRequest((request) =>
+    request.url().includes("/Subtitles/3/Stream.vtt"),
+  );
+  await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+  expect((await subtitle).headers().authorization).toContain(session.token);
+  await expect(page.locator("video track")).toHaveCount(1);
+  const off = page.waitForRequest(
+    (request) =>
+      request.url().includes("/PlaybackInfo") &&
+      request.postDataJSON().SubtitleStreamIndex === -1,
+  );
+  await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("-1");
+  await off;
+  await expect(page.locator("video track")).toHaveCount(0);
+});
+
+test("series playback resolves the resumable episode instead of trying to stream a series", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/series-play");
+  await playVideo(page);
+  await expect(page.getByRole("heading", { name: movie.Name })).toBeVisible();
+  await expect(page.getByText("시리즈 · 시즌 1 · 3화")).toBeVisible();
+});
+
+test("negotiation errors can be retried and playback works on a mobile viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const control = await setup(page, "retry");
+  await page.goto("/watch/playable");
+  await expect(page.getByRole("alert")).toContainText(
+    "영상 소스를 찾지 못했습니다",
+  );
+  control.allowPlayback();
+  await page.getByRole("button", { name: "다시 시도", exact: true }).click();
+  await playVideo(page);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("refuses a playback URL that would send credentials to another server", async ({
+  page,
+}) => {
+  await setup(page, "external");
+  let leaked = false;
+  page.on("request", (request) => {
+    if (request.url().includes("untrusted.invalid")) leaked = true;
+  });
+  await page.goto("/watch/playable");
+  await expect(page.getByRole("alert")).toContainText(
+    "허용되지 않은 재생 서버",
+  );
+  expect(leaked).toBe(false);
+});

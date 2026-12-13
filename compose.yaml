@@ -1,0 +1,8 @@
+services:
+  stellar:
+    build: .
+    ports:
+      - "127.0.0.1:8900:80"
+    environment:
+      JELLYFIN_URL: ${JELLYFIN_URL:?Set JELLYFIN_URL in .env}
+    restart: unless-stopped

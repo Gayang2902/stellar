@@ -1,0 +1,500 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const session = {
+  token: "test-token",
+  userId: "test-user",
+  name: "Millet",
+  serverId: "test-server",
+};
+const movie = {
+  Id: "movie-1",
+  Name: "테스트 영화",
+  Type: "Movie",
+  Overview: "영화 소개입니다.\n두 번째 줄의 줄거리입니다.",
+  OriginalTitle: "The Test Movie",
+  Taglines: ["새로운 모험이 시작됩니다."],
+  PremiereDate: "2025-03-21T00:00:00Z",
+  ProductionLocations: ["일본"],
+  Studios: [{ Id: "studio-1", Name: "테스트 스튜디오" }],
+  People: [
+    {
+      Id: "person-1",
+      Name: "테스트 성우",
+      Type: "Actor",
+      Role: "주인공 (voice)",
+      PrimaryImageTag: "person-image",
+    },
+    { Id: "person-2", Name: "테스트 감독", Type: "Director" },
+  ],
+  ProductionYear: 2025,
+  CommunityRating: 8.4,
+  Genres: ["모험"],
+  ImageTags: { Primary: "p1" },
+  BackdropImageTags: ["b1"],
+  UserData: { IsFavorite: false },
+};
+const series = {
+  Id: "series-1",
+  Name: "테스트 시리즈",
+  Type: "Series",
+  ProductionYear: 2024,
+  ImageTags: { Primary: "p2" },
+};
+const episode = {
+  Id: "episode-1",
+  Name: "첫 번째 이야기",
+  Type: "Episode",
+  SeriesName: series.Name,
+  SeriesId: series.Id,
+  ParentIndexNumber: 1,
+  IndexNumber: 1,
+  UserData: { PlaybackPositionTicks: 3000000000, PlayedPercentage: 25 },
+};
+const collection = {
+  Id: "collection-1",
+  Name: "테스트 컬렉션",
+  Type: "BoxSet",
+};
+async function mockApi(page: Page) {
+  await page.route("**/jellyfin/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/jellyfin", "");
+    if (path.includes("/Images/"))
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><defs><linearGradient id="g"><stop stop-color="#33514c"/><stop offset="1" stop-color="#182535"/></linearGradient></defs><path fill="url(#g)" d="M0 0h1200v800H0z"/></svg>',
+      });
+    if (path === "/Users/AuthenticateByName")
+      return route.fulfill({
+        json: {
+          AccessToken: session.token,
+          ServerId: session.serverId,
+          User: { Id: session.userId, Name: session.name },
+        },
+      });
+    if (path === "/Sessions/Logout") return route.fulfill({ status: 204 });
+    if (path === "/Items/movie-1") return route.fulfill({ json: movie });
+    if (path === "/Items/series-1") return route.fulfill({ json: series });
+    if (path === "/Items/episode-1") return route.fulfill({ json: episode });
+    if (path === "/Items/collection-1")
+      return route.fulfill({ json: collection });
+    if (path === "/Shows/series-1/Episodes")
+      return route.fulfill({
+        json: {
+          Items: [
+            episode,
+            {
+              ...episode,
+              Id: "episode-2",
+              Name: "두 번째 이야기",
+              IndexNumber: 2,
+            },
+            {
+              ...episode,
+              Id: "episode-3",
+              Name: "세 번째 이야기",
+              IndexNumber: 3,
+            },
+            {
+              ...episode,
+              Id: "episode-4",
+              Name: "네 번째 이야기",
+              IndexNumber: 4,
+            },
+            {
+              ...episode,
+              Id: "episode-s2",
+              Name: "새 시즌의 시작",
+              ParentIndexNumber: 2,
+            },
+            {
+              ...episode,
+              Id: "episode-special",
+              Name: "특별 이야기",
+              ParentIndexNumber: 0,
+            },
+          ],
+        },
+      });
+    if (path.endsWith("/Similar"))
+      return route.fulfill({
+        json: { Items: [{ ...movie, Id: "similar-1", Name: "비슷한 영화" }] },
+      });
+    if (path.startsWith("/UserPlayedItems/"))
+      return route.fulfill({ status: 204 });
+    if (path === "/UserItems/Resume" || path === "/Shows/NextUp")
+      return route.fulfill({ json: { Items: [episode] } });
+    if (path === "/UserFavoriteItems/movie-1")
+      return route.fulfill({ status: 204 });
+    if (path === "/Items") {
+      let list =
+        url.searchParams.get("includeItemTypes") === "Series"
+          ? [series]
+          : url.searchParams.get("includeItemTypes") === "BoxSet"
+            ? [collection]
+            : [movie];
+      if (url.searchParams.get("searchTerm") === "없는작품") list = [];
+      return route.fulfill({
+        json: { Items: list, TotalRecordCount: list.length },
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+}
+async function signedIn(page: Page) {
+  await page.addInitScript(
+    (value) =>
+      sessionStorage.setItem("millet-cinema.session", JSON.stringify(value)),
+    session,
+  );
+  await mockApi(page);
+}
+
+test("login uses Jellyfin authentication and never stores the password", async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.goto("/");
+  await page.getByLabel("사용자 이름").fill("Millet");
+  await page.getByLabel("비밀번호", { exact: true }).fill("test-password");
+  const authRequest = page.waitForRequest("**/Users/AuthenticateByName");
+  await page.getByRole("button", { name: "라이브러리 입장" }).click();
+  expect((await authRequest).postDataJSON()).toEqual({
+    Username: "Millet",
+    Pw: "test-password",
+  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(movie.Name);
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify({ ...localStorage, ...sessionStorage }),
+    ),
+  ).not.toContain("test-password");
+  await page.getByRole("button", { name: "로그아웃" }).click();
+  await expect(
+    page.getByRole("heading", { name: "나의 라이브러리로" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("millet-cinema.session")),
+  ).toBeNull();
+});
+
+test("home uses user data and links to the built-in player without a token", async ({
+  page,
+}) => {
+  await signedIn(page);
+  const imageRequested = page.waitForRequest(
+    (request) =>
+      request.url().includes("/Images/") &&
+      request.headers().authorization?.includes("test-token"),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "계속되는 이야기" }),
+  ).toBeVisible();
+  const watch = page.getByRole("link", {
+    name: "재생",
+    exact: true,
+  });
+  await expect(watch).toHaveAttribute("href", "/watch/movie-1");
+  await expect(watch).not.toHaveAttribute("target", "_blank");
+  const imageRequest = await imageRequested;
+  expect(imageRequest.url()).not.toContain("test-token");
+});
+
+test("search submits query and shows an empty result", async ({ page }) => {
+  await signedIn(page);
+  await page.goto("/search");
+  await page.getByRole("textbox", { name: "작품 검색" }).fill("없는작품");
+  await page.getByRole("button", { name: "검색", exact: true }).click();
+  await expect(page).toHaveURL(/q=/);
+  await expect(
+    page.getByText("‘없는작품’ 검색 결과가 없습니다."),
+  ).toBeVisible();
+});
+
+test("favorite is changed through Jellyfin and reports failure without claiming success", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await page.goto("/item/movie-1");
+  const favorite = page.getByRole("button", { name: "내 목록에 담기" });
+  await favorite.click();
+  await expect(page.getByRole("button", { name: "찜한 작품" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.route("**/jellyfin/UserFavoriteItems/movie-1*", (route) =>
+    route.fulfill({ status: 500 }),
+  );
+  await page.getByRole("button", { name: "찜한 작품" }).click();
+  await expect(page.getByRole("alert")).toContainText("500");
+  await expect(page.getByRole("button", { name: "찜한 작품" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("series displays seasons and episode links", async ({ page }) => {
+  await signedIn(page);
+  await page.goto("/item/series-1");
+  await expect(page.getByRole("combobox", { name: "시즌 선택" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: episode.Name })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: `${episode.Name} 재생` }),
+  ).toHaveAttribute("href", /watch\/episode-1/);
+});
+
+test("collection requests chronological order and renders children", async ({
+  page,
+}) => {
+  await signedIn(page);
+  const request = page.waitForRequest(
+    (request) =>
+      request.url().includes("/Items?") &&
+      new URL(request.url()).searchParams.get("parentId") === collection.Id,
+  );
+  await page.goto("/item/collection-1");
+  const query = new URL((await request).url()).searchParams;
+  expect(query.get("sortBy")).toBe("PremiereDate,SortName");
+  expect(query.get("recursive")).toBe("false");
+  await expect(
+    page.getByRole("heading", { name: "이야기가 이어지는 순서" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: movie.Name })).toBeVisible();
+});
+
+test("expired session returns to login", async ({ page }) => {
+  await signedIn(page);
+  await page.route("**/jellyfin/Items?**", (route) =>
+    route.fulfill({ status: 401 }),
+  );
+  await page.goto("/movies");
+  await expect(
+    page.getByRole("heading", { name: "나의 라이브러리로" }),
+  ).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("세션이 만료되었습니다");
+});
+
+test("server failure can be retried", async ({ page }) => {
+  await signedIn(page);
+  let failing = true;
+  await page.route("**/jellyfin/Items?**", async (route) =>
+    failing ? route.fulfill({ status: 503 }) : route.fallback(),
+  );
+  await page.goto("/movies");
+  await expect(page.getByRole("alert")).toContainText("503");
+  failing = false;
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(page.getByRole("heading", { name: movie.Name })).toBeVisible();
+});
+
+test("mobile home and detail fit the viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signedIn(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(movie.Name);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByRole("link", { name: "작품 살펴보기" }).click();
+  await expect(
+    page.getByRole("button", { name: "내 목록에 담기" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("detail shows synopsis, cast photos and roles, and production information", async ({
+  page,
+}) => {
+  await signedIn(page);
+  const portraitRequested = page.waitForRequest((request) =>
+    request.url().includes("/Items/person-1/Images/Primary"),
+  );
+  await page.goto("/item/movie-1");
+  await expect(
+    page.getByRole("heading", { name: "작품 소개", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".detail-overview")).toHaveText(movie.Overview);
+  await expect(page.getByText(movie.Taglines[0])).toBeVisible();
+  const cast = page.getByRole("region", { name: "출연진 · 제작진" });
+  await expect(
+    cast.getByRole("heading", { name: "테스트 성우" }),
+  ).toBeVisible();
+  await expect(cast.getByText("주인공 (voice)", { exact: true })).toBeVisible();
+  expect((await portraitRequested).headers().authorization).toContain(
+    "test-token",
+  );
+  const information = page.getByRole("complementary", {
+    name: "작품 정보",
+    exact: true,
+  });
+  await expect(information.getByText("The Test Movie")).toBeVisible();
+  await expect(information.getByText("2025-03-21")).toBeVisible();
+  await expect(information.getByText("테스트 스튜디오")).toBeVisible();
+  await expect(information.getByText("테스트 감독")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("missing credits and failed portrait keep details usable", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await page.route("**/jellyfin/Items/person-1/Images/**", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.goto("/item/movie-1");
+  await expect(
+    page.getByRole("heading", { name: "테스트 성우" }),
+  ).toBeVisible();
+  await expect(page.locator(".person-initial").first()).toHaveText("테");
+  await page.goto("/item/episode-1");
+  await expect(page.getByText("등록된 출연진 정보가 없습니다.")).toBeVisible();
+  await expect(page.getByText("등록된 작품 소개가 없습니다.")).toBeVisible();
+  await expect(
+    page.getByRole("complementary", { name: "작품 정보", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("series follows the reference layout and filters episodes by season, title and order", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await signedIn(page);
+  await page.goto("/item/series-1");
+  const episodes = page.getByRole("region", { name: "에피소드", exact: true });
+  await expect(episodes.locator(".episode-tile")).toHaveCount(4);
+  await page.screenshot({
+    path: "/tmp/millet-detail-desktop.png",
+    fullPage: true,
+  });
+  await expect(page.getByRole("combobox", { name: "시즌 선택" })).toHaveValue(
+    "1",
+  );
+  expect(
+    await episodes
+      .locator(".episode-grid")
+      .evaluate(
+        (element) =>
+          getComputedStyle(element).gridTemplateColumns.split(" ").length,
+      ),
+  ).toBe(4);
+  const episodePosition = await episodes.boundingBox();
+  const castPosition = await page
+    .getByRole("region", { name: "출연진 · 제작진" })
+    .boundingBox();
+  expect(episodePosition!.y).toBeLessThan(castPosition!.y);
+  await page
+    .getByRole("combobox", { name: "에피소드 정렬" })
+    .selectOption("newest");
+  await expect(episodes.locator("h3").first()).toHaveText("네 번째 이야기");
+  await page.getByRole("textbox", { name: "에피소드 검색" }).fill("두 번째");
+  await expect(episodes.locator(".episode-tile")).toHaveCount(1);
+  await page.getByRole("combobox", { name: "시즌 선택" }).selectOption("2");
+  await expect(episodes.locator("h3")).toHaveText("새 시즌의 시작");
+  await expect(
+    page.getByRole("textbox", { name: "에피소드 검색" }),
+  ).toHaveValue("");
+  await page.getByRole("combobox", { name: "시즌 선택" }).selectOption("0");
+  await expect(episodes.locator("h3")).toHaveText("특별 이야기");
+  await page.getByRole("combobox", { name: "시즌 선택" }).selectOption("1");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "/tmp/millet-detail-mobile.png",
+    fullPage: true,
+  });
+  await expect(
+    page.getByRole("heading", { name: "비슷한 작품", exact: true }),
+  ).toBeVisible();
+});
+
+test("episode watched state writes to Jellyfin and can be undone", async ({
+  page,
+}) => {
+  await signedIn(page);
+  await page.goto("/item/series-1");
+  const markRequest = page.waitForRequest(
+    (request) =>
+      request.url().includes("/UserPlayedItems/episode-1") &&
+      request.method() === "POST",
+  );
+  await page
+    .getByRole("button", {
+      name: "첫 번째 이야기 시청 완료로 표시",
+      exact: true,
+    })
+    .click();
+  expect(new URL((await markRequest).url()).searchParams.get("userId")).toBe(
+    session.userId,
+  );
+  const undo = page.getByRole("button", {
+    name: "첫 번째 이야기 시청 완료 취소",
+    exact: true,
+  });
+  await expect(undo).toHaveAttribute("aria-pressed", "true");
+  const undoRequest = page.waitForRequest(
+    (request) =>
+      request.url().includes("/UserPlayedItems/episode-1") &&
+      request.method() === "DELETE",
+  );
+  await undo.click();
+  await undoRequest;
+  await expect(
+    page.getByRole("button", {
+      name: "첫 번째 이야기 시청 완료로 표시",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-pressed", "false");
+});
+
+test("long synopsis expands and a missing logo falls back to the title", async ({
+  page,
+}) => {
+  await signedIn(page);
+  const overview = "이어지는 작품 소개입니다. ".repeat(30);
+  await page.route("**/jellyfin/Items/series-1?*", (route) =>
+    route.fulfill({
+      json: {
+        ...series,
+        Overview: overview,
+        ImageTags: { ...series.ImageTags, Logo: "logo-tag" },
+      },
+    }),
+  );
+  await page.route("**/jellyfin/Items/series-1/Images/Logo?*", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.goto("/item/series-1");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
+    series.Name,
+  );
+  await expect(page.locator(".logo-fallback")).toHaveText(series.Name);
+  await page.getByRole("button", { name: "더 읽기", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "접기", exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".detail-overview")).not.toHaveClass(
+    /is-collapsed/,
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

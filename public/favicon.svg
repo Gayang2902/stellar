@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="16" fill="#0B1013"/>
+  <defs>
+    <mask id="planet-cut">
+      <path fill="#fff" d="M0 0h64v64H0z"/>
+      <path d="M55.7 17.2C58 21 48 31 36.2 38.8S10.6 50.5 8.3 46.8" stroke="#000" stroke-width="6"/>
+    </mask>
+  </defs>
+  <ellipse cx="32" cy="32" rx="28" ry="8" transform="rotate(-32 32 32)" stroke="#F0F3EC" stroke-width="1.5" opacity=".32"/>
+  <circle cx="32" cy="32" r="13.5" stroke="#F0F3EC" stroke-width="2.2" mask="url(#planet-cut)"/>
+  <path d="M8.3 46.8C10.6 50.5 24.4 46.6 36.2 38.8S58 21 55.7 17.2" stroke="#F0F3EC" stroke-width="2.3" stroke-linecap="round"/>
+  <circle cx="55.7" cy="17.2" r="2.7" fill="#D9E9B1"/>
+</svg>
