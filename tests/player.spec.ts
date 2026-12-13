@@ -680,3 +680,81 @@ test("phone fullscreen fallback keeps seek buttons visible and exits without los
   await expect(page.locator(".player-page")).not.toHaveClass(/is-fullscreen/);
   await expect(video).toHaveJSProperty("currentTime", 11);
 });
+
+for (const mode of ["direct", "hls"] as const) {
+  test(`subtitle sync adjusts loaded cues without restarting ${mode} playback and survives reload`, async ({
+    page,
+  }) => {
+    await setup(page, mode);
+    await page.route(
+      "**/Videos/playable/source/Subtitles/3/Stream.vtt",
+      (route) =>
+        route.fulfill({
+          contentType: "text/vtt",
+          body: "WEBVTT\n\n00:00:02.000 --> 00:00:10.000\n테스트 자막\n",
+        }),
+    );
+    await page.goto("/watch/playable");
+    const video = await playVideo(page);
+    await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0]?.cues?.length))
+      .toBe(1);
+    await video.evaluate((el) => {
+      el.pause();
+      el.currentTime = 5;
+    });
+    let negotiations = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("/PlaybackInfo")) negotiations++;
+    });
+    const earlier = page.getByRole("button", { name: "자막 0.5초 앞당기기" });
+    await earlier.click();
+    await earlier.click();
+    await expect(page.getByLabel("자막 시간 보정")).toHaveText("-1.0초");
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0].cues![0].startTime))
+      .toBe(1);
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0].cues![0].endTime))
+      .toBe(9);
+    await expect(video).toHaveJSProperty("currentTime", 5);
+    expect(negotiations).toBe(0);
+    await page.getByRole("button", { name: "자막 0.5초 늦추기" }).click();
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0].cues![0].endTime))
+      .toBe(9.5);
+    await page.reload();
+    await playVideo(page);
+    await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+    await expect(page.getByLabel("자막 시간 보정")).toHaveText("-0.5초");
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0]?.cues?.[0]?.endTime))
+      .toBe(9.5);
+    await page.getByRole("button", { name: "전체화면", exact: true }).click();
+    await expect(earlier).toBeInViewport();
+    await page.getByRole("button", { name: "자막 싱크 초기화" }).click();
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0].cues![0].endTime))
+      .toBe(10);
+    await page.getByRole("button", { name: "전체화면 종료" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(earlier).toBeInViewport();
+    await page.getByRole("button", { name: "전체화면", exact: true }).click();
+    await expect(earlier).toBeInViewport();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect(earlier).toBeInViewport();
+    await page.getByRole("button", { name: "자막 0.5초 늦추기" }).click();
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0].cues![0].startTime))
+      .toBe(2.5);
+    await page.screenshot({
+      path: test.info().outputPath("subtitle-sync.png"),
+    });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}

@@ -1743,6 +1743,7 @@ select {
 .player-toolbar {
   padding: 20px 40px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 20px;
@@ -1793,6 +1794,31 @@ select {
 }
 .player-track-controls select {
   max-width: 280px;
+}
+.player-subtitle-sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #aab9ad;
+}
+.player-subtitle-sync .icon-button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 20px;
+}
+.player-subtitle-sync output {
+  min-width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.player-subtitle-sync .button {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 11px;
 }
 .player-warning {
   color: #debea2;

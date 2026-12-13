@@ -51,6 +51,36 @@ export default function Player({
   const [trackError, setTrackError] = useState("");
   const [syncError, setSyncError] = useState("");
   const [buffering, setBuffering] = useState(true);
+  const subtitleOffsetKey = `stellar.subtitle-offset.${session.serverId}.${session.userId}.${item.Id}`;
+  const [subtitleOffset, setSubtitleOffset] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(subtitleOffsetKey));
+      return Number.isFinite(saved) ? Math.max(-600, Math.min(600, saved)) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const subtitleOffsetRef = useRef(subtitleOffset);
+  const subtitleCuesRef = useRef<
+    { cue: TextTrackCue; start: number; end: number }[]
+  >([]);
+
+  function shiftSubtitles() {
+    for (const { cue, start, end } of subtitleCuesRef.current) {
+      cue.startTime = Math.max(0, start + subtitleOffsetRef.current);
+      cue.endTime = Math.max(0, end + subtitleOffsetRef.current);
+    }
+  }
+
+  useEffect(() => {
+    subtitleOffsetRef.current = subtitleOffset;
+    shiftSubtitles();
+    try {
+      localStorage.setItem(subtitleOffsetKey, String(subtitleOffset));
+    } catch {
+      // Timing adjustment still works when browser storage is unavailable.
+    }
+  }, [subtitleOffset, subtitleOffsetKey]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -289,6 +319,21 @@ export default function Player({
             track.src = url;
             track.default = true;
             track.addEventListener(
+              "load",
+              () => {
+                if (controller.signal.aborted) return;
+                subtitleCuesRef.current = Array.from(
+                  track!.track.cues || [],
+                ).map((cue) => ({
+                  cue,
+                  start: cue.startTime,
+                  end: cue.endTime,
+                }));
+                shiftSubtitles();
+              },
+              { once: true },
+            );
+            track.addEventListener(
               "error",
               () => {
                 if (!controller.signal.aborted)
@@ -342,6 +387,7 @@ export default function Player({
       video.removeAttribute("src");
       video.load();
       track?.remove();
+      subtitleCuesRef.current = [];
       if (trackUrl) URL.revokeObjectURL(trackUrl);
     };
   }, [item, session, audioIndex, subtitleIndex, forceTranscode, version]);
@@ -506,6 +552,56 @@ export default function Player({
             </select>
           </label>
         </div>
+        {active &&
+          active.subtitleIndex >= 0 &&
+          active.source.MediaStreams.some(
+            (stream) =>
+              stream.Type === "Subtitle" &&
+              stream.Index === active.subtitleIndex &&
+              stream.DeliveryMethod !== "Encode" &&
+              (stream.IsTextSubtitleStream ||
+                stream.DeliveryMethod === "External"),
+          ) && (
+            <div
+              className="player-subtitle-sync"
+              role="group"
+              aria-label="자막 싱크"
+            >
+              <span>자막 싱크</span>
+              <button
+                className="icon-button"
+                aria-label="자막 0.5초 앞당기기"
+                title="자막이 늦으면 앞당기세요"
+                disabled={subtitleOffset <= -600}
+                onClick={() =>
+                  setSubtitleOffset((value) => Math.max(-600, value - 0.5))
+                }
+              >
+                −
+              </button>
+              <output aria-label="자막 시간 보정" aria-live="polite">
+                {subtitleOffset > 0 ? "+" : ""}
+                {subtitleOffset.toFixed(1)}초
+              </output>
+              <button
+                className="icon-button"
+                aria-label="자막 0.5초 늦추기"
+                disabled={subtitleOffset >= 600}
+                onClick={() =>
+                  setSubtitleOffset((value) => Math.min(600, value + 0.5))
+                }
+              >
+                +
+              </button>
+              <button
+                className="button glass"
+                onClick={() => setSubtitleOffset(0)}
+                aria-label="자막 싱크 초기화"
+              >
+                초기화
+              </button>
+            </div>
+          )}
       </div>
       {(trackError || syncError) && (
         <p className="player-warning" role="alert">
