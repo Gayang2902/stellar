@@ -29,7 +29,7 @@ STELLAR is a self-hosted web client for [Jellyfin](https://jellyfin.org). Browse
 
 ## Features
 
-- Backdrop-led home, continue watching, and next episodes.
+- Random home banners, continue watching, and next episodes.
 - Movies, series, collections, favorites, and title search.
 - Cast, crew, seasons, and searchable episode grids.
 - In-app playback with audio and subtitle selection.

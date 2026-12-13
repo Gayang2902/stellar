@@ -31,6 +31,7 @@ import {
   Film,
   Heart,
   LogOut,
+  Pause,
   Play,
   Search,
   Sparkles,
@@ -483,6 +484,117 @@ function Shelf({
     </section>
   );
 }
+function HeroCarousel({ list }: { list: Item[] }) {
+  const [current, setCurrent] = useState(0);
+  const [autoplay, setAutoplay] = useState(
+    () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [hovered, setHovered] = useState(false);
+  const [visible, setVisible] = useState(!document.hidden);
+  const index = current % list.length;
+  const hero = list[index];
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  useEffect(() => {
+    if (!autoplay || hovered || !visible || list.length < 2) return;
+    const timer = window.setTimeout(
+      () => setCurrent((value) => (value + 1) % list.length),
+      8000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [autoplay, hovered, visible, list.length, index]);
+  return (
+    <section
+      className="hero hero-carousel"
+      aria-label="추천 작품"
+      aria-roledescription="carousel"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocusCapture={(event) => {
+        if ((event.target as HTMLElement).dataset.rotationControl !== "true")
+          setAutoplay(false);
+      }}
+    >
+      {list.map((item, slide) => (
+        <Art
+          key={item.Id}
+          item={item}
+          kind="Backdrop"
+          className={`hero-art ${slide === index ? "is-active" : ""}`}
+          priority={slide === 0}
+        />
+      ))}
+      <div className="hero-shade" />
+      <div className="hero-content" aria-live={autoplay ? "off" : "polite"}>
+        <span className="eyebrow hero-kicker">
+          <span /> FROM YOUR COLLECTION
+        </span>
+        <h1>{hero.Name}</h1>
+        <Meta item={hero} />
+        <p className="hero-overview">
+          {hero.Overview || "당신의 라이브러리에서 만나는 또 하나의 이야기."}
+        </p>
+        <div className="hero-buttons">
+          <WatchLink item={hero} />
+          <Link className="button glass" to={`/item/${hero.Id}`}>
+            작품 살펴보기 <ArrowRight size={16} />
+          </Link>
+        </div>
+      </div>
+      <a href="#library" className="hero-scroll">
+        나의 라이브러리 <ArrowDown size={14} />
+      </a>
+      <span className="hero-caption">THE NEXT STORY IS YOURS.</span>
+      {list.length > 1 && (
+        <div className="hero-controls">
+          <span className="hero-count" aria-hidden="true">
+            {String(index + 1).padStart(2, "0")}
+            <span> / {String(list.length).padStart(2, "0")}</span>
+          </span>
+          <button
+            className="icon-button"
+            aria-label="이전 추천 작품"
+            onClick={() =>
+              setCurrent((value) => (value - 1 + list.length) % list.length)
+            }
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <div className="hero-dots">
+            {list.map((item, slide) => (
+              <button
+                key={item.Id}
+                aria-label={`${slide + 1}번째 추천 작품: ${item.Name}`}
+                aria-current={slide === index ? "true" : undefined}
+                onClick={() => setCurrent(slide)}
+              >
+                <span />
+              </button>
+            ))}
+          </div>
+          <button
+            className="icon-button"
+            aria-label="다음 추천 작품"
+            onClick={() => setCurrent((value) => (value + 1) % list.length)}
+          >
+            <ChevronRight size={18} />
+          </button>
+          <button
+            className="icon-button"
+            data-rotation-control="true"
+            aria-label={autoplay ? "자동 전환 멈추기" : "자동 전환 시작"}
+            onClick={() => setAutoplay((value) => !value)}
+          >
+            {autoplay ? <Pause size={15} /> : <Play size={15} />}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
 function Home() {
   const session = useSession();
   const resource = useResource(
@@ -525,13 +637,36 @@ function Home() {
           { includeItemTypes: "BoxSet", limit: 12, sortBy: "SortName" },
           signal,
         ),
+        items(
+          session,
+          { sortBy: "Random", imageTypes: "Backdrop", limit: 5 },
+          signal,
+        ),
       ]);
       if (responses.every((result) => result.status === "rejected"))
         throw (responses[0] as PromiseRejectedResult).reason;
+      const lists = responses.map((result) =>
+        result.status === "fulfilled" ? result.value.Items : [],
+      );
+      const candidates = [
+        ...new Map(
+          (lists[5].length ? lists[5] : [...lists[2], ...lists[3]]).map(
+            (item) => [item.Id, item],
+          ),
+        ).values(),
+      ];
+      if (!lists[5].length) {
+        for (let index = candidates.length - 1; index > 0; index--) {
+          const other = Math.floor(Math.random() * (index + 1));
+          [candidates[index], candidates[other]] = [
+            candidates[other],
+            candidates[index],
+          ];
+        }
+      }
       return {
-        lists: responses.map((result) =>
-          result.status === "fulfilled" ? result.value.Items : [],
-        ),
+        lists,
+        featured: candidates.slice(0, 5),
         partial: responses.some((result) => result.status === "rejected"),
       };
     },
@@ -550,37 +685,11 @@ function Home() {
       </main>
     );
   const [resume, next, movies, series, collections] = resource.data.lists;
-  const featured = [...movies, ...series];
-  const hero =
-    featured.find((item) => item.BackdropImageTags?.length) || featured[0];
+  const featured = resource.data.featured;
   return (
     <main>
-      {hero ? (
-        <section className="hero">
-          <Art item={hero} kind="Backdrop" className="hero-art" priority />
-          <div className="hero-shade" />
-          <div className="hero-content">
-            <span className="eyebrow hero-kicker">
-              <span /> FROM YOUR COLLECTION
-            </span>
-            <h1>{hero.Name}</h1>
-            <Meta item={hero} />
-            <p className="hero-overview">
-              {hero.Overview ||
-                "당신의 라이브러리에서 만나는 또 하나의 이야기."}
-            </p>
-            <div className="hero-buttons">
-              <WatchLink item={hero} />
-              <Link className="button glass" to={`/item/${hero.Id}`}>
-                작품 살펴보기 <ArrowRight size={16} />
-              </Link>
-            </div>
-          </div>
-          <a href="#library" className="hero-scroll">
-            나의 라이브러리 <ArrowDown size={14} />
-          </a>
-          <span className="hero-caption">THE NEXT STORY IS YOURS.</span>
-        </section>
+      {featured.length ? (
+        <HeroCarousel list={featured} />
       ) : (
         <div className="page">
           <h1>나의 라이브러리</h1>

@@ -1804,3 +1804,88 @@ select {
     padding: 0 18px 20px;
   }
 }
+
+.hero-carousel .hero-art {
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+.hero-carousel .hero-art.is-active {
+  opacity: 1;
+}
+.hero-carousel h1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hero-controls {
+  position: absolute;
+  right: var(--page);
+  bottom: 28px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.hero-controls .icon-button {
+  width: 32px;
+  height: 32px;
+  background: #10191666;
+  border: 1px solid #ffffff1a;
+}
+.hero-count {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: #eef3e9;
+  margin-right: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.hero-count > span {
+  color: #87998c;
+}
+.hero-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.hero-dots button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  background: none;
+}
+.hero-dots button > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 4px;
+  background: #dce7df55;
+  transition:
+    width 0.25s,
+    background 0.25s;
+}
+.hero-dots button[aria-current="true"] > span {
+  width: 19px;
+  background: var(--accent);
+}
+@media (max-width: 760px) {
+  .hero-carousel {
+    padding-bottom: 140px;
+  }
+  .hero-controls {
+    left: var(--page);
+    right: var(--page);
+    justify-content: flex-end;
+    bottom: 28px;
+  }
+  .hero-controls .icon-button {
+    width: 36px;
+    height: 36px;
+  }
+  .hero-carousel .hero-scroll {
+    bottom: 86px;
+  }
+  .hero-count {
+    margin-right: auto;
+  }
+}

@@ -498,3 +498,164 @@ test("long synopsis expands and a missing logo falls back to the title", async (
     ),
   ).toBe(true);
 });
+
+const featuredMovies = Array.from({ length: 7 }, (_, index) => ({
+  ...movie,
+  Id: `featured-${index + 1}`,
+  Name: `추천 작품 ${index + 1}`,
+}));
+async function featuredResponse(
+  page: Page,
+  list = featuredMovies,
+  status = 200,
+) {
+  await signedIn(page);
+  await page.route("**/jellyfin/Items?**", (route) => {
+    if (new URL(route.request().url()).searchParams.get("sortBy") !== "Random")
+      return route.fallback();
+    return route.fulfill({
+      status,
+      json: { Items: list, TotalRecordCount: list.length },
+    });
+  });
+}
+
+test("home requests random library items and cycles five distinct banners with matching links", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await featuredResponse(page, [featuredMovies[0], ...featuredMovies]);
+  const selection = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("sortBy") === "Random",
+  );
+  await page.goto("/");
+  const query = new URL((await selection).url()).searchParams;
+  expect(query.get("limit")).toBe("5");
+  expect(query.get("includeItemTypes")).toBe("Movie,Series");
+  expect(query.get("imageTypes")).toBe("Backdrop");
+  const carousel = page.getByRole("region", { name: "추천 작품", exact: true });
+  await expect(carousel.locator(".hero-dots button")).toHaveCount(5);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 1",
+  );
+  for (let index = 1; index <= 5; index++) {
+    await page.clock.fastForward(8001);
+    const number = (index % 5) + 1;
+    await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+      `추천 작품 ${number}`,
+    );
+    await expect(
+      carousel.getByRole("link", { name: "재생", exact: true }),
+    ).toHaveAttribute("href", `/watch/featured-${number}`);
+    await expect(
+      carousel.getByRole("link", { name: "작품 살펴보기" }),
+    ).toHaveAttribute("href", `/item/featured-${number}`);
+  }
+});
+
+test("banner pauses while hovered, supports manual selection, and stops rotation for keyboard focus", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await featuredResponse(page);
+  await page.goto("/");
+  const carousel = page.getByRole("region", { name: "추천 작품", exact: true });
+  await carousel.hover();
+  await page.clock.fastForward(16001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 1",
+  );
+  await page.locator(".site-header").hover();
+  await page.clock.fastForward(8001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 2",
+  );
+  await carousel
+    .getByRole("button", { name: "4번째 추천 작품: 추천 작품 4", exact: true })
+    .click();
+  await page.clock.fastForward(16001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 4",
+  );
+  await carousel
+    .getByRole("button", { name: "자동 전환 시작", exact: true })
+    .click();
+  await page.locator(".site-header").hover();
+  await page.clock.fastForward(8001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 5",
+  );
+  await carousel.getByRole("link", { name: "작품 살펴보기" }).focus();
+  await expect(
+    carousel.getByRole("button", { name: "자동 전환 시작", exact: true }),
+  ).toBeVisible();
+  await page.clock.fastForward(8001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 5",
+  );
+});
+
+test("reduced-motion banner stays still and manual controls fit mobile", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await featuredResponse(page);
+  await page.goto("/");
+  const carousel = page.getByRole("region", { name: "추천 작품", exact: true });
+  await expect(
+    carousel.getByRole("button", { name: "자동 전환 시작", exact: true }),
+  ).toBeVisible();
+  await page.clock.fastForward(16001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 1",
+  );
+  await carousel
+    .getByRole("button", { name: "다음 추천 작품", exact: true })
+    .click();
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 2",
+  );
+  await carousel
+    .getByRole("button", { name: "이전 추천 작품", exact: true })
+    .click();
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 1",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("failed random selection falls back to available library items", async ({
+  page,
+}) => {
+  await featuredResponse(page, [], 503);
+  await page.goto("/");
+  const carousel = page.getByRole("region", { name: "추천 작품", exact: true });
+  await expect(carousel.locator(".hero-dots button")).toHaveCount(2);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    /테스트 영화|테스트 시리즈/,
+  );
+  await expect(page.getByRole("alert")).toContainText(
+    "일부 목록을 불러오지 못했습니다",
+  );
+});
+
+test("a single featured item has no rotation controls", async ({ page }) => {
+  await page.clock.install();
+  await featuredResponse(page, [featuredMovies[0]]);
+  await page.goto("/");
+  const carousel = page.getByRole("region", { name: "추천 작품", exact: true });
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 1",
+  );
+  await expect(carousel.locator(".hero-controls")).toHaveCount(0);
+  await page.clock.fastForward(16001);
+  await expect(carousel.getByRole("heading", { level: 1 })).toHaveText(
+    "추천 작품 1",
+  );
+});
