@@ -33,6 +33,7 @@ STELLAR is a self-hosted web client for [Jellyfin](https://jellyfin.org). Browse
 - Movies, series, collections, favorites, and title search.
 - Cast, crew, seasons, and searchable episode grids.
 - In-app playback with audio and subtitle selection.
+- Subtitle timing adjustments, with shared settings saved per title.
 - Resume positions and watched state synced with Jellyfin.
 - Sliding navigation, touch-friendly mobile layouts, and swipeable banners.
 - Portrait and landscape playback on mobile.
@@ -41,6 +42,8 @@ STELLAR is a self-hosted web client for [Jellyfin](https://jellyfin.org). Browse
 <summary>Playback details</summary>
 
 Compatible MP4 and WebM files play directly. Other supported media uses Jellyfin's HLS transcoding, including the server's configured hardware acceleration. Text subtitles are requested as WebVTT; subtitles negotiated for burn-in are handled by the server.
+
+Adjust text subtitle timing during playback, then choose **모두에게 저장** to make it the default for everyone on subsequent playback. Any signed-in user with access to the title can save it. Reset and save to return to zero. Burned-in subtitles cannot use this adjustment.
 
 Playback support depends on the browser, source media, Jellyfin version, and server configuration. Automatic next-episode playback is not implemented yet.
 
@@ -64,11 +67,19 @@ docker compose up -d --build
 
 Open **http://localhost:8900** and sign in with your Jellyfin account. The default port binding is local to the host. To serve STELLAR on another device, put it behind your reverse proxy or change the binding in `compose.yaml`. Use HTTPS for remote access.
 
+Compose also runs a small settings service. Shared subtitle offsets live in the `settings-data` volume and survive container rebuilds. Back up this volume; deleting it removes shared settings. Original subtitle files are preserved.
+
 The interface is currently in Korean. STELLAR includes no media and connects only to the server you configure.
 
 ## Development
 
 Requires Node.js 22.12+ and npm.
+
+For shared subtitle settings, run the Python 3.12+ service in a separate terminal, using the same Jellyfin address as `.env`:
+
+```sh
+JELLYFIN_URL=http://192.0.2.10:8096 SETTINGS_DB=./settings-data/subtitle-offsets.sqlite python3 settings/server.py
+```
 
 ```sh
 cp .env.example .env
@@ -81,6 +92,7 @@ npm run dev -- --port 5177
 npm run build       # Type-check and build
 npm run preview     # Preview the build
 npm test            # Browser tests; requires Google Chrome
+python3 -m unittest discover -s settings  # Settings API tests
 ```
 
 The tests use mocked Jellyfin responses and generated MP4/HLS fixtures. They do not access your library or change your viewing history.

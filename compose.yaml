@@ -5,4 +5,29 @@ services:
       - "127.0.0.1:8900:80"
     environment:
       JELLYFIN_URL: ${JELLYFIN_URL:?Set JELLYFIN_URL in .env}
+      STELLAR_SETTINGS_URL: http://settings:8921
+    depends_on:
+      settings:
+        condition: service_healthy
     restart: unless-stopped
+  settings:
+    build:
+      context: .
+      dockerfile: settings/Dockerfile
+    environment:
+      JELLYFIN_URL: ${JELLYFIN_URL:?Set JELLYFIN_URL in .env}
+      SETTINGS_HOST: 0.0.0.0
+    volumes:
+      - settings-data:/state
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8921/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+volumes:
+  settings-data:

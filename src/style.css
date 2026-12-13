@@ -1820,6 +1820,13 @@ select {
   padding: 8px 12px;
   font-size: 11px;
 }
+.player-subtitle-sync-error {
+  color: #debea2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .player-warning {
   color: #debea2;
   font-size: 12px;

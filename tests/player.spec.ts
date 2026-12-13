@@ -18,12 +18,19 @@ const movie = {
 async function setup(
   page: Page,
   mode: "direct" | "hls" | "retry" | "fallback" | "external" = "direct",
+  sharedOffsets: { offset: number | null } = { offset: null },
+  identity = session,
 ) {
   await page.addInitScript(
     (value) =>
       sessionStorage.setItem("millet-cinema.session", JSON.stringify(value)),
-    session,
+    identity,
   );
+  await page.route("**/api/subtitle-offsets/**", async (route) => {
+    if (route.request().method() === "PUT")
+      sharedOffsets.offset = route.request().postDataJSON().offset;
+    return route.fulfill({ json: { offset: sharedOffsets.offset } });
+  });
   let attempts = 0;
   let rejectPlayback = mode === "retry";
   await page.route("**/jellyfin/**", async (route) => {
@@ -758,3 +765,112 @@ for (const mode of ["direct", "hls"] as const) {
     ).toBe(true);
   });
 }
+
+test("a saved subtitle offset is shared with another account in a fresh browser and zero resets it", async ({
+  page,
+  browser,
+}) => {
+  const sharedOffsets = { offset: null as number | null };
+  await setup(page, "direct", sharedOffsets);
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+  const earlier = page.getByRole("button", { name: "자막 0.5초 앞당기기" });
+  await expect(earlier).toBeEnabled();
+  await earlier.click();
+  await earlier.click();
+  expect(sharedOffsets.offset).toBeNull();
+  const save = page.waitForRequest(
+    (request) =>
+      request.url().includes("/api/subtitle-offsets/") &&
+      request.method() === "PUT",
+  );
+  await page.getByRole("button", { name: "모두에게 저장" }).click();
+  expect((await save).headers().authorization).toContain(session.token);
+  await expect(
+    page
+      .getByRole("group", { name: "자막 싱크" })
+      .getByRole("status", { name: "공통 싱크 저장 상태" }),
+  ).toHaveText("공통 저장됨");
+  expect(sharedOffsets.offset).toBe(-1);
+  const context = await browser.newContext();
+  try {
+    const second = await context.newPage();
+    await setup(second, "direct", sharedOffsets, {
+      ...session,
+      userId: "another-viewer",
+      token: "another-viewer-token",
+    });
+    await second.goto("/watch/playable");
+    const video = await playVideo(second);
+    await second.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+    await expect(second.getByLabel("자막 시간 보정")).toHaveText("-1.0초");
+    await expect
+      .poll(() => video.evaluate((el) => el.textTracks[0]?.cues?.[0]?.endTime))
+      .toBe(9);
+    await second.getByRole("button", { name: "자막 싱크 초기화" }).click();
+    await second.getByRole("button", { name: "모두에게 저장" }).click();
+    await expect(
+      second
+        .getByRole("group", { name: "자막 싱크" })
+        .getByRole("status", { name: "공통 싱크 저장 상태" }),
+    ).toHaveText("공통 저장됨");
+    expect(sharedOffsets.offset).toBe(0);
+    await page.reload();
+    await playVideo(page);
+    await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+    await expect(page.getByLabel("자막 시간 보정")).toHaveText("0.0초");
+  } finally {
+    await context.close();
+  }
+});
+
+test("failed shared saves keep the preview and show an error until retry succeeds", async ({
+  page,
+}) => {
+  await setup(page);
+  let rejectSave = true;
+  await page.route("**/api/subtitle-offsets/**", (route) =>
+    rejectSave && route.request().method() === "PUT"
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fallback(),
+  );
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+  await page.getByRole("button", { name: "자막 0.5초 앞당기기" }).click();
+  await page.getByRole("button", { name: "모두에게 저장" }).click();
+  await expect(page.getByRole("alert")).toContainText("저장하지 못했습니다");
+  await expect(page.getByLabel("자막 시간 보정")).toHaveText("-0.5초");
+  rejectSave = false;
+  await page.getByRole("button", { name: "모두에게 저장" }).click();
+  await expect(
+    page
+      .getByRole("group", { name: "자막 싱크" })
+      .getByRole("status", { name: "공통 싱크 저장 상태" }),
+  ).toHaveText("공통 저장됨");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("shared settings load failures can be retried without interrupting the video", async ({
+  page,
+}) => {
+  await setup(page);
+  let unavailable = true;
+  await page.route("**/api/subtitle-offsets/**", (route) =>
+    unavailable ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  );
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await page.getByRole("combobox", { name: "자막 트랙" }).selectOption("3");
+  await expect(page.getByRole("alert")).toContainText("불러오지 못했습니다");
+  await expect(
+    page.getByRole("button", { name: "모두에게 저장" }),
+  ).toBeDisabled();
+  unavailable = false;
+  await page.getByRole("button", { name: "다시 불러오기" }).click();
+  await expect(
+    page.getByRole("button", { name: "모두에게 저장" }),
+  ).toBeEnabled();
+  await expect(video).toHaveJSProperty("paused", false);
+});

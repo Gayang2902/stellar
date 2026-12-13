@@ -11,3 +11,7 @@ tests
 *.log
 *.pem
 *.key
+settings-data
+__pycache__
+*.sqlite
+*.sqlite-*

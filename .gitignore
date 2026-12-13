@@ -16,6 +16,8 @@ storageState*.json
 *.sqlite-*
 *.db
 *.db-*
+settings-data/
+__pycache__/
 
 # Dependencies, build and test output
 node_modules/

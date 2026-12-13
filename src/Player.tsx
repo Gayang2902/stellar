@@ -21,6 +21,7 @@ import {
   ticksPerSecond,
   type Playback,
 } from "./playback";
+import { subtitleOffsetSetting } from "./subtitle-settings";
 
 export default function Player({
   item,
@@ -61,6 +62,13 @@ export default function Player({
     }
   });
   const subtitleOffsetRef = useRef(subtitleOffset);
+  const [savedSubtitleOffset, setSavedSubtitleOffset] = useState<number | null>(
+    null,
+  );
+  const [subtitleSettingsLoaded, setSubtitleSettingsLoaded] = useState(false);
+  const [subtitleSettingsVersion, setSubtitleSettingsVersion] = useState(0);
+  const [subtitleSettingsError, setSubtitleSettingsError] = useState("");
+  const [savingSubtitleOffset, setSavingSubtitleOffset] = useState(false);
   const subtitleCuesRef = useRef<
     { cue: TextTrackCue; start: number; end: number }[]
   >([]);
@@ -81,6 +89,45 @@ export default function Player({
       // Timing adjustment still works when browser storage is unavailable.
     }
   }, [subtitleOffset, subtitleOffsetKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setSubtitleSettingsLoaded(false);
+    setSubtitleSettingsError("");
+    void subtitleOffsetSetting(session, item.Id, undefined, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setSavedSubtitleOffset(result.offset);
+        if (result.offset !== null) setSubtitleOffset(result.offset);
+        setSubtitleSettingsLoaded(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setSubtitleSettingsError("공통 자막 싱크를 불러오지 못했습니다.");
+      });
+    return () => controller.abort();
+  }, [session, item.Id, subtitleSettingsVersion]);
+
+  async function saveSubtitleOffset() {
+    setSavingSubtitleOffset(true);
+    setSubtitleSettingsError("");
+    try {
+      const result = await subtitleOffsetSetting(
+        session,
+        item.Id,
+        subtitleOffset,
+      );
+      setSavedSubtitleOffset(result.offset);
+    } catch (error) {
+      setSubtitleSettingsError(
+        error instanceof Error
+          ? error.message
+          : "공통 자막 싱크를 저장하지 못했습니다.",
+      );
+    } finally {
+      setSavingSubtitleOffset(false);
+    }
+  }
 
   useEffect(() => {
     const player = playerRef.current;
@@ -572,7 +619,7 @@ export default function Player({
                 className="icon-button"
                 aria-label="자막 0.5초 앞당기기"
                 title="자막이 늦으면 앞당기세요"
-                disabled={subtitleOffset <= -600}
+                disabled={!subtitleSettingsLoaded || subtitleOffset <= -600}
                 onClick={() =>
                   setSubtitleOffset((value) => Math.max(-600, value - 0.5))
                 }
@@ -586,7 +633,7 @@ export default function Player({
               <button
                 className="icon-button"
                 aria-label="자막 0.5초 늦추기"
-                disabled={subtitleOffset >= 600}
+                disabled={!subtitleSettingsLoaded || subtitleOffset >= 600}
                 onClick={() =>
                   setSubtitleOffset((value) => Math.min(600, value + 0.5))
                 }
@@ -596,10 +643,46 @@ export default function Player({
               <button
                 className="button glass"
                 onClick={() => setSubtitleOffset(0)}
+                disabled={!subtitleSettingsLoaded}
                 aria-label="자막 싱크 초기화"
               >
                 초기화
               </button>
+              <button
+                className="button glass"
+                disabled={
+                  !subtitleSettingsLoaded ||
+                  savingSubtitleOffset ||
+                  savedSubtitleOffset === subtitleOffset
+                }
+                onClick={() => void saveSubtitleOffset()}
+              >
+                {savingSubtitleOffset ? "저장 중…" : "모두에게 저장"}
+              </button>
+              <span role="status" aria-label="공통 싱크 저장 상태">
+                {!subtitleSettingsLoaded
+                  ? subtitleSettingsError
+                    ? "공통 설정 연결 실패"
+                    : "공통 설정 확인 중"
+                  : savedSubtitleOffset === subtitleOffset
+                    ? "공통 저장됨"
+                    : "조절 후 저장하면 모두에게 적용"}
+              </span>
+              {subtitleSettingsError && (
+                <span className="player-subtitle-sync-error" role="alert">
+                  {subtitleSettingsError}
+                  {!subtitleSettingsLoaded && (
+                    <button
+                      className="button glass"
+                      onClick={() =>
+                        setSubtitleSettingsVersion((value) => value + 1)
+                      }
+                    >
+                      다시 불러오기
+                    </button>
+                  )}
+                </span>
+              )}
             </div>
           )}
       </div>
