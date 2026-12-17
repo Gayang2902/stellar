@@ -20,6 +20,7 @@ async function setup(
   mode: "direct" | "hls" | "retry" | "fallback" | "external" = "direct",
   sharedOffsets: { offset: number | null } = { offset: null },
   identity = session,
+  longVideo = false,
 ) {
   await page.addInitScript(
     (value) =>
@@ -36,7 +37,13 @@ async function setup(
   await page.route("**/jellyfin/**", async (route) => {
     const url = new URL(route.request().url());
     const pathname = url.pathname.replace("/jellyfin", "");
-    if (pathname === "/Items/playable") return route.fulfill({ json: movie });
+    if (pathname === "/Items/playable")
+      return route.fulfill({
+        json: {
+          ...movie,
+          RunTimeTicks: longVideo ? 720_000_000 : movie.RunTimeTicks,
+        },
+      });
     if (pathname === "/Items/series-play")
       return route.fulfill({
         json: { Id: "series-play", Name: "시리즈", Type: "Series" },
@@ -111,7 +118,9 @@ async function setup(
       return route.fulfill({ status: 204 });
     if (pathname === "/Videos/playable/stream") {
       if (mode === "fallback") return route.fulfill({ status: 415 });
-      const data = await readFile(path.resolve("tests/fixtures/video.mp4"));
+      const data = await readFile(
+        path.resolve(`tests/fixtures/${longVideo ? "seek" : "video"}.mp4`),
+      );
       const range = route
         .request()
         .headers()
@@ -150,7 +159,12 @@ async function setup(
         contentType: filename.endsWith(".m3u8")
           ? "application/vnd.apple.mpegurl"
           : "video/mp2t",
-        body: await readFile(path.resolve("tests/fixtures/hls", filename)),
+        body: await readFile(
+          path.resolve(
+            `tests/fixtures/${longVideo ? "seek-hls" : "hls"}`,
+            filename,
+          ),
+        ),
       });
     }
     return route.fulfill({ status: 404 });
@@ -518,10 +532,10 @@ test("series start from beginning selects the first episode instead of a resumab
 });
 
 for (const mode of ["direct", "hls"] as const) {
-  test(`ten-second buttons seek accurately and clamp to the media boundaries in ${mode}`, async ({
+  test(`thirty-second buttons seek accurately and clamp to the media boundaries in ${mode}`, async ({
     page,
   }) => {
-    await setup(page, mode);
+    await setup(page, mode, { offset: null }, session, true);
     await page.goto("/watch/playable");
     const video = await playVideo(page);
     await video.evaluate((element) => {
@@ -532,27 +546,27 @@ for (const mode of ["direct", "hls"] as const) {
       .poll(() => video.evaluate((element) => element.currentTime))
       .toBeCloseTo(1.25, 1);
     await page
-      .getByRole("button", { name: "10초 앞으로", exact: true })
+      .getByRole("button", { name: "30초 앞으로", exact: true })
       .click();
     await expect
       .poll(() => video.evaluate((element) => element.currentTime))
-      .toBeCloseTo(11.25, 1);
-    await page.getByRole("button", { name: "10초 뒤로", exact: true }).click();
+      .toBeCloseTo(31.25, 1);
+    await page.getByRole("button", { name: "30초 뒤로", exact: true }).click();
     await expect
       .poll(() => video.evaluate((element) => element.currentTime))
       .toBeCloseTo(1.25, 1);
     await video.evaluate((element) => {
       element.currentTime = 0.5;
     });
-    await page.getByRole("button", { name: "10초 뒤로", exact: true }).click();
+    await page.getByRole("button", { name: "30초 뒤로", exact: true }).click();
     await expect
       .poll(() => video.evaluate((element) => element.currentTime))
       .toBe(0);
     await video.evaluate((element) => {
-      element.currentTime = 11;
+      element.currentTime = 71;
     });
     await page
-      .getByRole("button", { name: "10초 앞으로", exact: true })
+      .getByRole("button", { name: "30초 앞으로", exact: true })
       .click();
     expect(
       await video.evaluate((element) =>
@@ -592,10 +606,10 @@ test("video arrow keys seek ten seconds without affecting other focused controls
 });
 
 for (const mode of ["direct", "hls"] as const) {
-  test(`fullscreen includes working ten-second controls in ${mode}`, async ({
+  test(`fullscreen includes working thirty-second controls in ${mode}`, async ({
     page,
   }) => {
-    await setup(page, mode);
+    await setup(page, mode, { offset: null }, session, true);
     await page.goto("/watch/playable");
     const video = await playVideo(page);
     await video.evaluate((element) => {
@@ -610,7 +624,7 @@ for (const mode of ["direct", "hls"] as const) {
         ),
       )
       .toBe(true);
-    for (const name of ["10초 뒤로", "10초 앞으로", "전체화면 종료"]) {
+    for (const name of ["30초 뒤로", "30초 앞으로", "전체화면 종료"]) {
       await expect(
         page.getByRole("button", { name, exact: true }),
       ).toBeInViewport();
@@ -618,13 +632,21 @@ for (const mode of ["direct", "hls"] as const) {
     await expect(
       page.getByRole("combobox", { name: "자막 트랙" }),
     ).toBeInViewport();
-    await page
-      .getByRole("button", { name: "10초 앞으로", exact: true })
-      .click();
+    await page.keyboard.press("ArrowRight");
     await expect
       .poll(() => video.evaluate((element) => element.currentTime))
       .toBeCloseTo(11, 1);
-    await page.getByRole("button", { name: "10초 뒤로", exact: true }).click();
+    await page.keyboard.press("ArrowLeft");
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBeCloseTo(1, 1);
+    await page
+      .getByRole("button", { name: "30초 앞으로", exact: true })
+      .click();
+    await expect
+      .poll(() => video.evaluate((element) => element.currentTime))
+      .toBeCloseTo(31, 1);
+    await page.getByRole("button", { name: "30초 뒤로", exact: true }).click();
     await expect
       .poll(() => video.evaluate((element) => element.currentTime))
       .toBeCloseTo(1, 1);
@@ -643,50 +665,6 @@ for (const mode of ["direct", "hls"] as const) {
     await expect(video).toHaveJSProperty("currentTime", 1);
   });
 }
-
-test("phone fullscreen fallback keeps seek buttons visible and exits without losing playback", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await setup(page);
-  await page.goto("/watch/playable");
-  const video = await playVideo(page);
-  await video.evaluate((element) => {
-    element.pause();
-    element.currentTime = 1;
-  });
-  await page.evaluate(() => {
-    Object.defineProperty(Element.prototype, "requestFullscreen", {
-      configurable: true,
-      value: undefined,
-    });
-  });
-  await page.getByRole("button", { name: "전체화면", exact: true }).click();
-  await expect(page.locator(".player-page")).toHaveClass(/is-fullscreen/);
-  for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 740, height: 360 },
-  ]) {
-    await page.setViewportSize(viewport);
-    for (const name of ["10초 뒤로", "10초 앞으로", "전체화면 종료"]) {
-      await expect(
-        page.getByRole("button", { name, exact: true }),
-      ).toBeInViewport();
-    }
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
-  }
-  await page.getByRole("button", { name: "10초 앞으로", exact: true }).click();
-  await expect
-    .poll(() => video.evaluate((element) => element.currentTime))
-    .toBeCloseTo(11, 1);
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".player-page")).not.toHaveClass(/is-fullscreen/);
-  await expect(video).toHaveJSProperty("currentTime", 11);
-});
 
 for (const mode of ["direct", "hls"] as const) {
   test(`subtitle sync adjusts loaded cues without restarting ${mode} playback and survives reload`, async ({
@@ -952,3 +930,198 @@ for (const fullscreen of [false, true]) {
     });
   }
 }
+
+test("fullscreen video fills the display and overlays hide when idle, reappear on movement, and stay while paused", async ({
+  page,
+}) => {
+  await setup(page, "direct", { offset: null }, session, true);
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await page.getByRole("button", { name: "전체화면", exact: true }).click();
+  await expect(page.locator(".player-page")).toHaveClass(/is-fullscreen/);
+  const toolbar = page.locator(".player-toolbar");
+  const viewport = page.viewportSize()!;
+  const box = await video.boundingBox();
+  expect(box).toEqual({
+    x: 0,
+    y: 0,
+    width: viewport.width,
+    height: viewport.height,
+  });
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await expect(toolbar).toBeHidden();
+  await expect(video).not.toHaveAttribute("controls");
+  await page.screenshot({
+    path: test.info().outputPath("fullscreen-idle.png"),
+  });
+  await page.mouse.move(viewport.width / 2 + 20, viewport.height / 2);
+  await expect(toolbar).toBeVisible();
+  await expect(toolbar).toHaveCSS("opacity", "1");
+  await expect(video).toHaveAttribute("controls");
+  await page.screenshot({
+    path: test.info().outputPath("fullscreen-controls.png"),
+  });
+  await page.getByRole("button", { name: "30초 앞으로", exact: true }).hover();
+  await page.waitForTimeout(2800);
+  await expect(toolbar).toBeVisible();
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await expect(toolbar).toBeHidden();
+  await video.press("Space");
+  await expect(video).toHaveJSProperty("paused", true);
+  await expect(toolbar).toBeVisible();
+  await page.waitForTimeout(2800);
+  await expect(toolbar).toBeVisible();
+  await expect(page.locator(".player-page")).not.toHaveClass(/controls-hidden/);
+});
+
+test("keyboard focus keeps fullscreen controls visible and touch reveals idle controls", async ({
+  page,
+}) => {
+  await setup(page, "direct", { offset: null }, session, true);
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await page.getByRole("button", { name: "전체화면", exact: true }).click();
+  await page.mouse.move(500, 200);
+  const subtitle = page.getByRole("combobox", { name: "자막 트랙" });
+  await subtitle.focus();
+  await page.waitForTimeout(2800);
+  await expect(subtitle).toBeVisible();
+  await subtitle.blur();
+  await expect(page.locator(".player-toolbar")).toBeHidden();
+  await video.dispatchEvent("pointerdown", { pointerType: "touch" });
+  await expect(page.locator(".player-toolbar")).toBeVisible();
+});
+
+test("unsupported fullscreen reports the failure instead of pretending to enter fullscreen", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await page.evaluate(() => {
+    Object.defineProperty(Element.prototype, "requestFullscreen", {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(HTMLElement.prototype, "webkitRequestFullscreen", {
+      writable: true,
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(HTMLVideoElement.prototype, "webkitEnterFullscreen", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+  await page.getByRole("button", { name: "전체화면", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "전체화면을 시작하지 못했습니다",
+  );
+  await expect(page.locator(".player-page")).not.toHaveClass(/is-fullscreen/);
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+});
+
+test("a rejected fullscreen request leaves the player inline", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await page.evaluate(() => {
+    Element.prototype.requestFullscreen = () =>
+      Promise.reject(new Error("Not allowed"));
+  });
+  await page.getByRole("button", { name: "전체화면", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "전체화면을 시작하지 못했습니다",
+  );
+  await expect(page.locator(".player-page")).not.toHaveClass(/is-fullscreen/);
+});
+
+test("prefixed WebKit fullscreen enter and exit events track the browser state", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await page.evaluate(() => {
+    Object.defineProperty(Element.prototype, "requestFullscreen", {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(HTMLElement.prototype, "webkitRequestFullscreen", {
+      writable: true,
+      configurable: true,
+      value: undefined,
+    });
+    const player = document.querySelector(".player-page") as HTMLElement & {
+      webkitRequestFullscreen?: () => void;
+    };
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => void;
+    };
+    Object.defineProperty(doc, "webkitFullscreenElement", {
+      configurable: true,
+      writable: true,
+      value: null,
+    });
+    player.webkitRequestFullscreen = () => {
+      doc.webkitFullscreenElement = player;
+      document.dispatchEvent(new Event("webkitfullscreenchange"));
+    };
+    doc.webkitExitFullscreen = () => {
+      doc.webkitFullscreenElement = null;
+      document.dispatchEvent(new Event("webkitfullscreenchange"));
+    };
+  });
+  await page.getByRole("button", { name: "전체화면", exact: true }).click();
+  await expect(page.locator(".player-page")).toHaveClass(/is-fullscreen/);
+  await page
+    .getByRole("button", { name: "전체화면 종료", exact: true })
+    .click();
+  await expect(page.locator(".player-page")).not.toHaveClass(/is-fullscreen/);
+});
+
+test("iPhone-style native video fullscreen is invoked and its exit event restores inline layout", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await page.evaluate(() => {
+    Object.defineProperty(Element.prototype, "requestFullscreen", {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(HTMLElement.prototype, "webkitRequestFullscreen", {
+      writable: true,
+      configurable: true,
+      value: undefined,
+    });
+    const element = document.querySelector("video") as HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+      webkitDisplayingFullscreen?: boolean;
+    };
+    Object.defineProperty(element, "webkitDisplayingFullscreen", {
+      configurable: true,
+      writable: true,
+      value: false,
+    });
+    element.webkitEnterFullscreen = () => {
+      element.webkitDisplayingFullscreen = true;
+      element.dataset.nativeFullscreenCalled = "true";
+      element.dispatchEvent(new Event("webkitbeginfullscreen"));
+    };
+  });
+  await page.getByRole("button", { name: "전체화면", exact: true }).click();
+  await expect(video).toHaveAttribute("data-native-fullscreen-called", "true");
+  await expect(page.locator(".player-page")).toHaveClass(/is-fullscreen/);
+  await video.evaluate((element) => {
+    (
+      element as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }
+    ).webkitDisplayingFullscreen = false;
+    element.dispatchEvent(new Event("webkitendfullscreen"));
+  });
+  await expect(page.locator(".player-page")).not.toHaveClass(/is-fullscreen/);
+});

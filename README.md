@@ -37,6 +37,8 @@ STELLAR is a self-hosted web client for [Jellyfin](https://jellyfin.org). Browse
 - Resume positions and watched state synced with Jellyfin.
 - Sliding navigation, touch-friendly mobile layouts, and swipeable banners.
 - Portrait and landscape playback on mobile.
+- Ten-second arrow-key seeking and thirty-second skip buttons.
+- Fullscreen video with controls that appear on movement and hide while idle.
 
 <details>
 <summary>Playback details</summary>
@@ -46,6 +48,7 @@ Compatible MP4 and WebM files play directly. Other supported media uses Jellyfin
 Adjust text subtitle timing during playback, then choose **모두에게 저장** to make it the default for everyone on subsequent playback. Any signed-in user with access to the title can save it. Reset and save to return to zero. Burned-in subtitles cannot use this adjustment.
 
 Playback support depends on the browser, source media, Jellyfin version, and server configuration. Automatic next-episode playback is not implemented yet.
+Browsers that support element fullscreen show STELLAR's overlay controls. On iPhone, native video fullscreen uses the system playback controls.
 
 </details>
 

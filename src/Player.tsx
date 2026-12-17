@@ -23,6 +23,19 @@ import {
 } from "./playback";
 import { subtitleOffsetSetting } from "./subtitle-settings";
 
+type SafariDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => void | Promise<void>;
+};
+type SafariPlayer = HTMLElement & {
+  webkitRequestFullscreen?: () => void | Promise<void>;
+};
+type SafariVideo = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitDisplayingFullscreen?: boolean;
+};
+
 export default function Player({
   item,
   session,
@@ -37,6 +50,10 @@ export default function Player({
   const playerRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState("");
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const controlsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const controlsHovered = useRef(false);
   const positionRef = useRef(
     startFromBeginning
       ? 0
@@ -131,32 +148,80 @@ export default function Player({
 
   useEffect(() => {
     const player = playerRef.current;
-    const changed = () => setFullscreen(document.fullscreenElement === player);
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.fullscreenElement)
-        setFullscreen(false);
-    };
+    const doc = document as SafariDocument;
+    const video = videoRef.current as SafariVideo;
+    const changed = () =>
+      setFullscreen(
+        (doc.fullscreenElement || doc.webkitFullscreenElement) === player ||
+          !!video.webkitDisplayingFullscreen,
+      );
+    const began = () => setFullscreen(true);
+    const ended = () => setFullscreen(false);
     document.addEventListener("fullscreenchange", changed);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("webkitfullscreenchange", changed);
+    video.addEventListener("webkitbeginfullscreen", began);
+    video.addEventListener("webkitendfullscreen", ended);
     return () => {
       document.removeEventListener("fullscreenchange", changed);
-      document.removeEventListener("keydown", escape);
-      if (document.fullscreenElement === player)
-        void document.exitFullscreen().catch(() => {});
+      document.removeEventListener("webkitfullscreenchange", changed);
+      video.removeEventListener("webkitbeginfullscreen", began);
+      video.removeEventListener("webkitendfullscreen", ended);
+      if (doc.fullscreenElement === player)
+        void doc.exitFullscreen().catch(() => {});
+      else if (doc.webkitFullscreenElement === player)
+        void doc.webkitExitFullscreen?.();
+      else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.();
     };
   }, []);
 
-  async function toggleFullscreen() {
-    if (fullscreen) {
-      if (document.fullscreenElement === playerRef.current)
-        await document.exitFullscreen();
-      else setFullscreen(false);
-      return;
+  function showControls() {
+    clearTimeout(controlsTimer.current);
+    setControlsVisible(true);
+    if (fullscreen && !videoRef.current?.paused && !controlsHovered.current) {
+      controlsTimer.current = setTimeout(() => {
+        const focusedControl = playerRef.current?.querySelector(
+          ".player-toolbar :focus-visible, .player-header :focus-visible, .player-toolbar select:focus",
+        );
+        if (!controlsHovered.current && !focusedControl)
+          setControlsVisible(false);
+      }, 2500);
     }
+  }
+
+  useEffect(() => {
+    const video = videoRef.current!;
+    controlsHovered.current = false;
+    showControls();
+    video.addEventListener("playing", showControls);
+    video.addEventListener("pause", showControls);
+    return () => {
+      clearTimeout(controlsTimer.current);
+      video.removeEventListener("playing", showControls);
+      video.removeEventListener("pause", showControls);
+    };
+  }, [fullscreen]);
+
+  async function toggleFullscreen() {
+    const doc = document as SafariDocument;
+    const player = playerRef.current as SafariPlayer;
+    const video = videoRef.current as SafariVideo;
+    setFullscreenError("");
     try {
-      await playerRef.current!.requestFullscreen();
+      if (doc.fullscreenElement) await doc.exitFullscreen();
+      else if (doc.webkitFullscreenElement) await doc.webkitExitFullscreen?.();
+      else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.();
+      else if (player.requestFullscreen && doc.fullscreenEnabled !== false) {
+        await player.requestFullscreen({ navigationUI: "hide" });
+        video.focus({ preventScroll: true });
+      } else if (player.webkitRequestFullscreen) {
+        await player.webkitRequestFullscreen();
+        video.focus({ preventScroll: true });
+      } else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      else throw new Error("Fullscreen unavailable");
     } catch {
-      setFullscreen(true);
+      setFullscreenError(
+        "전체화면을 시작하지 못했습니다. 브라우저의 전체화면 허용 설정을 확인해 주세요.",
+      );
     }
   }
 
@@ -457,7 +522,44 @@ export default function Player({
   return (
     <main
       ref={playerRef}
-      className={`player-page${fullscreen ? " is-fullscreen" : ""}`}
+      className={`player-page${fullscreen ? " is-fullscreen" : ""}${fullscreen && !controlsVisible ? " controls-hidden" : ""}`}
+      onPointerMove={() => {
+        if (fullscreen) showControls();
+      }}
+      onPointerDown={() => {
+        if (fullscreen) showControls();
+      }}
+      onKeyDownCapture={(event) => {
+        if (fullscreen) showControls();
+        if (
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          (event.target as HTMLElement).closest(
+            "input, select, textarea, [contenteditable=true]",
+          )
+        )
+          return;
+        if (
+          (fullscreen || event.target === videoRef.current) &&
+          (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          seek(event.key === "ArrowLeft" ? -10 : 10);
+        } else if (
+          event.code === "Space" &&
+          event.target === videoRef.current
+        ) {
+          event.preventDefault();
+          const video = videoRef.current!;
+          if (video.paused) void video.play().catch(() => {});
+          else video.pause();
+        }
+      }}
+      onFocusCapture={() => {
+        if (fullscreen) showControls();
+      }}
     >
       <header className="player-header">
         <button
@@ -485,20 +587,18 @@ export default function Player({
       <div className="player-stage">
         <video
           ref={videoRef}
-          controls
+          controls={
+            !fullscreen ||
+            controlsVisible ||
+            !!(videoRef.current as SafariVideo | null)
+              ?.webkitDisplayingFullscreen
+          }
+          tabIndex={0}
           controlsList="nofullscreen"
           autoPlay
           playsInline
           disableRemotePlayback
           aria-label={`${item.Name} 재생기`}
-          onKeyDownCapture={(event) => {
-            if (event.altKey || event.ctrlKey || event.metaKey) return;
-            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-              event.preventDefault();
-              event.stopPropagation();
-              seek(event.key === "ArrowLeft" ? -10 : 10);
-            }
-          }}
         />
         {buffering && !error && (
           <div className="player-loading" role="status">
@@ -522,27 +622,38 @@ export default function Player({
           </div>
         )}
       </div>
-      <div className="player-toolbar">
+      <div
+        className="player-toolbar"
+        onPointerEnter={() => {
+          controlsHovered.current = true;
+          showControls();
+        }}
+        onPointerLeave={() => {
+          controlsHovered.current = false;
+          showControls();
+        }}
+        onBlurCapture={showControls}
+      >
         <div className="player-playback-controls">
           <button
             className="icon-button player-seek"
-            aria-label="10초 뒤로"
-            title="10초 뒤로 (←)"
-            onClick={() => seek(-10)}
+            aria-label="30초 뒤로"
+            title="30초 뒤로"
+            onClick={() => seek(-30)}
             disabled={!active || !!error}
           >
             <RotateCcw size={22} aria-hidden="true" />
-            <span aria-hidden="true">10</span>
+            <span aria-hidden="true">30</span>
           </button>
           <button
             className="icon-button player-seek"
-            aria-label="10초 앞으로"
-            title="10초 앞으로 (→)"
-            onClick={() => seek(10)}
+            aria-label="30초 앞으로"
+            title="30초 앞으로"
+            onClick={() => seek(30)}
             disabled={!active || !!error}
           >
             <RotateCw size={22} aria-hidden="true" />
-            <span aria-hidden="true">10</span>
+            <span aria-hidden="true">30</span>
           </button>
           <span className="player-method">
             {active
@@ -690,9 +801,9 @@ export default function Player({
             </div>
           )}
       </div>
-      {(trackError || syncError) && (
+      {(trackError || syncError || fullscreenError) && (
         <p className="player-warning" role="alert">
-          {trackError || syncError}
+          {trackError || syncError || fullscreenError}
         </p>
       )}
     </main>
