@@ -177,7 +177,7 @@ export default function Player({
   function showControls() {
     clearTimeout(controlsTimer.current);
     setControlsVisible(true);
-    if (fullscreen && !videoRef.current?.paused && !controlsHovered.current) {
+    if (!videoRef.current?.paused && !controlsHovered.current) {
       controlsTimer.current = setTimeout(() => {
         const focusedControl = playerRef.current?.querySelector(
           ".player-toolbar :focus-visible, .player-header :focus-visible, .player-toolbar select:focus",
@@ -522,15 +522,15 @@ export default function Player({
   return (
     <main
       ref={playerRef}
-      className={`player-page${fullscreen ? " is-fullscreen" : ""}${fullscreen && !controlsVisible ? " controls-hidden" : ""}`}
+      className={`player-page${fullscreen ? " is-fullscreen" : ""}${!controlsVisible ? " controls-hidden" : ""}`}
       onPointerMove={() => {
-        if (fullscreen) showControls();
+        showControls();
       }}
       onPointerDown={() => {
-        if (fullscreen) showControls();
+        showControls();
       }}
       onKeyDownCapture={(event) => {
-        if (fullscreen) showControls();
+        showControls();
         if (
           event.altKey ||
           event.ctrlKey ||
@@ -558,7 +558,7 @@ export default function Player({
         }
       }}
       onFocusCapture={() => {
-        if (fullscreen) showControls();
+        showControls();
       }}
     >
       <header className="player-header">
@@ -588,7 +588,6 @@ export default function Player({
         <video
           ref={videoRef}
           controls={
-            !fullscreen ||
             controlsVisible ||
             !!(videoRef.current as SafariVideo | null)
               ?.webkitDisplayingFullscreen

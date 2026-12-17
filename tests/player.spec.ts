@@ -931,48 +931,58 @@ for (const fullscreen of [false, true]) {
   }
 }
 
-test("fullscreen video fills the display and overlays hide when idle, reappear on movement, and stay while paused", async ({
-  page,
-}) => {
-  await setup(page, "direct", { offset: null }, session, true);
-  await page.goto("/watch/playable");
-  const video = await playVideo(page);
-  await page.getByRole("button", { name: "전체화면", exact: true }).click();
-  await expect(page.locator(".player-page")).toHaveClass(/is-fullscreen/);
-  const toolbar = page.locator(".player-toolbar");
-  const viewport = page.viewportSize()!;
-  const box = await video.boundingBox();
-  expect(box).toEqual({
-    x: 0,
-    y: 0,
-    width: viewport.width,
-    height: viewport.height,
+for (const actualFullscreen of [false, true]) {
+  test(`video fills the display and overlays hide when idle, reappear on movement, and stay while paused fullscreen=${actualFullscreen}`, async ({
+    page,
+  }) => {
+    await setup(page, "direct", { offset: null }, session, true);
+    await page.goto("/watch/playable");
+    const video = await playVideo(page);
+    if (actualFullscreen) {
+      await page.getByRole("button", { name: "전체화면", exact: true }).click();
+      await expect(page.locator(".player-page")).toHaveClass(/is-fullscreen/);
+    } else {
+      expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+    }
+    const toolbar = page.locator(".player-toolbar");
+    const viewport = page.viewportSize()!;
+    const box = await video.boundingBox();
+    expect(box).toEqual({
+      x: 0,
+      y: 0,
+      width: viewport.width,
+      height: viewport.height,
+    });
+    await page.mouse.move(viewport.width / 2, viewport.height / 2);
+    await expect(toolbar).toBeHidden();
+    await expect(video).not.toHaveAttribute("controls");
+    await page.screenshot({
+      path: test.info().outputPath("fullscreen-idle.png"),
+    });
+    await page.mouse.move(viewport.width / 2 + 20, viewport.height / 2);
+    await expect(toolbar).toBeVisible();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await expect(video).toHaveAttribute("controls");
+    await page.screenshot({
+      path: test.info().outputPath("fullscreen-controls.png"),
+    });
+    await page
+      .getByRole("button", { name: "30초 앞으로", exact: true })
+      .hover();
+    await page.waitForTimeout(2800);
+    await expect(toolbar).toBeVisible();
+    await page.mouse.move(viewport.width / 2, viewport.height / 2);
+    await expect(toolbar).toBeHidden();
+    await video.press("Space");
+    await expect(video).toHaveJSProperty("paused", true);
+    await expect(toolbar).toBeVisible();
+    await page.waitForTimeout(2800);
+    await expect(toolbar).toBeVisible();
+    await expect(page.locator(".player-page")).not.toHaveClass(
+      /controls-hidden/,
+    );
   });
-  await page.mouse.move(viewport.width / 2, viewport.height / 2);
-  await expect(toolbar).toBeHidden();
-  await expect(video).not.toHaveAttribute("controls");
-  await page.screenshot({
-    path: test.info().outputPath("fullscreen-idle.png"),
-  });
-  await page.mouse.move(viewport.width / 2 + 20, viewport.height / 2);
-  await expect(toolbar).toBeVisible();
-  await expect(toolbar).toHaveCSS("opacity", "1");
-  await expect(video).toHaveAttribute("controls");
-  await page.screenshot({
-    path: test.info().outputPath("fullscreen-controls.png"),
-  });
-  await page.getByRole("button", { name: "30초 앞으로", exact: true }).hover();
-  await page.waitForTimeout(2800);
-  await expect(toolbar).toBeVisible();
-  await page.mouse.move(viewport.width / 2, viewport.height / 2);
-  await expect(toolbar).toBeHidden();
-  await video.press("Space");
-  await expect(video).toHaveJSProperty("paused", true);
-  await expect(toolbar).toBeVisible();
-  await page.waitForTimeout(2800);
-  await expect(toolbar).toBeVisible();
-  await expect(page.locator(".player-page")).not.toHaveClass(/controls-hidden/);
-});
+}
 
 test("keyboard focus keeps fullscreen controls visible and touch reveals idle controls", async ({
   page,
