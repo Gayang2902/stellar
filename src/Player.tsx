@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Maximize,
   Minimize,
+  PictureInPicture2,
   RotateCcw,
   RotateCw,
 } from "lucide-react";
@@ -51,6 +52,9 @@ export default function Player({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState("");
+  const [pictureInPicture, setPictureInPicture] = useState(false);
+  const [pipError, setPipError] = useState("");
+  const pipSupported = !!document.pictureInPictureEnabled;
   const [controlsVisible, setControlsVisible] = useState(true);
   const controlsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const controlsHovered = useRef(false);
@@ -173,6 +177,36 @@ export default function Player({
       else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.();
     };
   }, []);
+
+  useEffect(() => {
+    const video = videoRef.current!;
+    const changed = () =>
+      setPictureInPicture(document.pictureInPictureElement === video);
+    video.addEventListener("enterpictureinpicture", changed);
+    video.addEventListener("leavepictureinpicture", changed);
+    return () => {
+      video.removeEventListener("enterpictureinpicture", changed);
+      video.removeEventListener("leavepictureinpicture", changed);
+      if (document.pictureInPictureElement === video)
+        void document.exitPictureInPicture().catch(() => {});
+    };
+  }, []);
+
+  async function togglePictureInPicture() {
+    setPipError("");
+    try {
+      if (document.pictureInPictureElement === videoRef.current)
+        await document.exitPictureInPicture();
+      else {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        await videoRef.current!.requestPictureInPicture();
+      }
+    } catch {
+      setPipError(
+        "PiP 모드를 전환하지 못했습니다. 영상이 재생된 뒤 다시 시도해 주세요.",
+      );
+    }
+  }
 
   function showControls() {
     clearTimeout(controlsTimer.current);
@@ -669,6 +703,18 @@ export default function Player({
           >
             {fullscreen ? <Minimize size={22} /> : <Maximize size={22} />}
           </button>
+          {pipSupported && (
+            <button
+              className="icon-button"
+              aria-label={pictureInPicture ? "PiP 종료" : "PiP 모드"}
+              title={pictureInPicture ? "PiP 종료" : "PiP 모드"}
+              aria-pressed={pictureInPicture}
+              disabled={!active || !!error}
+              onClick={() => void togglePictureInPicture()}
+            >
+              <PictureInPicture2 size={22} />
+            </button>
+          )}
         </div>
         <div className="player-track-controls">
           {audio.length > 0 && (
@@ -800,9 +846,9 @@ export default function Player({
             </div>
           )}
       </div>
-      {(trackError || syncError || fullscreenError) && (
+      {(trackError || syncError || fullscreenError || pipError) && (
         <p className="player-warning" role="alert">
-          {trackError || syncError || fullscreenError}
+          {trackError || syncError || fullscreenError || pipError}
         </p>
       )}
     </main>

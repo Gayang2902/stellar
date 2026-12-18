@@ -931,6 +931,67 @@ for (const fullscreen of [false, true]) {
   }
 }
 
+for (const mode of ["direct", "hls"] as const) {
+  test(`PiP enters from fullscreen, exits, and tracks window closure in ${mode}`, async ({
+    page,
+  }) => {
+    await setup(page, mode, { offset: null }, session, true);
+    await page.goto("/watch/playable");
+    const video = await playVideo(page);
+    await page.getByRole("button", { name: "전체화면", exact: true }).click();
+    await page.getByRole("button", { name: "PiP 모드", exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.pictureInPictureElement === document.querySelector("video")),
+      )
+      .toBe(true);
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    await expect(video).toHaveJSProperty("paused", false);
+    await expect(
+      page.getByRole("button", { name: "PiP 종료", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "PiP 종료", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => !!document.pictureInPictureElement))
+      .toBe(false);
+    await page.getByRole("button", { name: "PiP 모드", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => !!document.pictureInPictureElement))
+      .toBe(true);
+    await page.evaluate(() => document.exitPictureInPicture());
+    await expect(
+      page.getByRole("button", { name: "PiP 모드", exact: true }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+}
+
+test("PiP is hidden when unavailable", async ({ page }) => {
+  await setup(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "pictureInPictureEnabled", { value: false });
+  });
+  await page.goto("/watch/playable");
+  await playVideo(page);
+  await expect(
+    page.getByRole("button", { name: "PiP 모드", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("PiP rejection keeps the player usable", async ({ page }) => {
+  await setup(page);
+  await page.addInitScript(() => {
+    HTMLVideoElement.prototype.requestPictureInPicture = () =>
+      Promise.reject(new Error("Denied"));
+  });
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  await page.getByRole("button", { name: "PiP 모드", exact: true }).click();
+  await expect(
+    page.getByText("PiP 모드를 전환하지 못했습니다.", { exact: false }),
+  ).toBeVisible();
+  await expect(video).toHaveJSProperty("paused", false);
+});
+
 for (const actualFullscreen of [false, true]) {
   test(`video fills the display and overlays hide when idle, reappear on movement, and stay while paused fullscreen=${actualFullscreen}`, async ({
     page,
