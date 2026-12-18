@@ -57,7 +57,6 @@ export default function Player({
   const pipSupported = !!document.pictureInPictureEnabled;
   const [controlsVisible, setControlsVisible] = useState(true);
   const controlsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const controlsHovered = useRef(false);
   const positionRef = useRef(
     startFromBeginning
       ? 0
@@ -211,12 +210,15 @@ export default function Player({
   function showControls() {
     clearTimeout(controlsTimer.current);
     setControlsVisible(true);
-    if (!videoRef.current?.paused && !controlsHovered.current) {
+    if (!videoRef.current?.paused) {
       controlsTimer.current = setTimeout(() => {
         const focusedControl = playerRef.current?.querySelector(
           ".player-toolbar :focus-visible, .player-header :focus-visible, .player-toolbar select:focus",
         );
-        if (!controlsHovered.current && !focusedControl)
+        const hoveredControls = playerRef.current?.querySelector(
+          ".player-toolbar:hover",
+        );
+        if (!hoveredControls && !focusedControl)
           setControlsVisible(false);
       }, 2500);
     }
@@ -224,7 +226,6 @@ export default function Player({
 
   useEffect(() => {
     const video = videoRef.current!;
-    controlsHovered.current = false;
     showControls();
     video.addEventListener("playing", showControls);
     video.addEventListener("pause", showControls);
@@ -557,7 +558,16 @@ export default function Player({
     <main
       ref={playerRef}
       className={`player-page${fullscreen ? " is-fullscreen" : ""}${!controlsVisible ? " controls-hidden" : ""}`}
-      onPointerMove={() => {
+      onPointerMove={(event) => {
+        if (
+          !(event.target as HTMLElement).closest(
+            ".player-toolbar, .player-header",
+          ) &&
+          playerRef.current?.querySelector(
+            ".player-toolbar :focus, .player-header :focus",
+          )
+        )
+          videoRef.current?.focus({ preventScroll: true });
         showControls();
       }}
       onPointerDown={() => {
@@ -657,14 +667,8 @@ export default function Player({
       </div>
       <div
         className="player-toolbar"
-        onPointerEnter={() => {
-          controlsHovered.current = true;
-          showControls();
-        }}
-        onPointerLeave={() => {
-          controlsHovered.current = false;
-          showControls();
-        }}
+        onPointerEnter={showControls}
+        onPointerLeave={showControls}
         onBlurCapture={showControls}
       >
         <div className="player-playback-controls">

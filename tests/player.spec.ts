@@ -1024,6 +1024,8 @@ for (const actualFullscreen of [false, true]) {
     await expect(toolbar).toBeVisible();
     await expect(toolbar).toHaveCSS("opacity", "1");
     await expect(video).toHaveAttribute("controls");
+    const toolbarBox = (await toolbar.boundingBox())!;
+    expect(toolbarBox.y + toolbarBox.height).toBeLessThanOrEqual(viewport.height - 80);
     await page.screenshot({
       path: test.info().outputPath("fullscreen-controls.png"),
     });
@@ -1044,6 +1046,18 @@ for (const actualFullscreen of [false, true]) {
     );
   });
 }
+
+test("mouse-selected subtitle focus does not pin the controls after returning to video", async ({ page }) => {
+  await setup(page, "direct", { offset: null }, session, true);
+  await page.goto("/watch/playable");
+  const video = await playVideo(page);
+  const subtitles = page.getByRole("combobox", { name: "자막 트랙" });
+  await subtitles.selectOption("-1");
+  await subtitles.focus();
+  await page.mouse.move(500, 200);
+  await expect(page.locator(".player-toolbar")).toBeHidden();
+  await expect(video).not.toHaveAttribute("controls");
+});
 
 test("keyboard focus keeps fullscreen controls visible and touch reveals idle controls", async ({
   page,

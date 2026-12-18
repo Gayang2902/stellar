@@ -2221,8 +2221,8 @@ select {
   position: absolute;
   z-index: 2;
   inset-inline: 0;
-  bottom: max(64px, env(safe-area-inset-bottom, 0px));
-  max-height: calc(100% - 140px);
+  bottom: max(96px, env(safe-area-inset-bottom, 0px));
+  max-height: calc(100% - 172px);
   overflow-y: auto;
   padding-top: 24px;
   padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
